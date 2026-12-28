@@ -112,7 +112,8 @@ namespace PointKey
         public Engine(Target target, Size size, Point[] points, int keyCode, int limit, long duration,
                       IMatcher matcher, int threshold, bool requireIcon = false,
                       int stopKey = 0x77, bool replenish = false, bool? koreanAvailable = null,
-                      Size? markSize = null, int castGuardMs = 2000, bool centerSignal = false)
+                      Size? markSize = null, int castGuardMs = 2000, bool centerSignal = false,
+                      bool trackSession = false)
         {
             if (keyCode <= 0) throw new ArgumentException("입력 키를 지정해 주세요.");
             this.koreanAvailable = koreanAvailable ?? KoreanOcr.Available;
@@ -121,15 +122,17 @@ namespace PointKey
             this.target = target; this.size = size; this.points = points; vk = keyCode;
             this.matcher = matcher; this.threshold = threshold; this.requireIcon = requireIcon;
             this.centerSignal = centerSignal;
+            if (trackSession && centerSignal) Totals = new SessionTotals();
             sequence = new Schedule(points.Length, limit, duration, new Random(), castGuardMs, this.koreanAvailable);
         }
 
         public void Stop() { cancelled = true; }
 
+        private bool preparing;
         private bool Finished()
         {
             if (Desktop.Down(stopKey)) cancelled = true;
-            return cancelled || sequence.IsDone(Elapsed);
+            return cancelled || (!preparing && sequence.IsDone(Elapsed));
         }
 
         private Rectangle Check(bool ownsMouse = false)
@@ -455,11 +458,20 @@ namespace PointKey
                     (centerSignal ? "%  ·  게임 창 중앙만 감지" : "%  ·  던진 위치 주변만 감지"));
                 if (centerSignal) Log("느낌표와 결과 문구가 없으면 던진 뒤 20초에 다시 던지기");
                 OutcomeMonitor outcomes = null;
+                bool normal = false;
+                preparing = Totals != null;
                 clock.Start();
                 try
                 {
                     if (requireIcon) CheckStartingIcon(frame,initial);
                     if (Finished()) return;
+                    if (Totals != null)
+                    {
+                        clock.Reset();
+                        MeasureStart(initial,frame);
+                        preparing = false;
+                        clock.Start();
+                    }
                     var monitor = replenish ? new NoticeMonitor() : null;
                     outcomes = koreanAvailable ? new OutcomeMonitor(centerSignal) : null;
                     Log(outcomes == null ? "한국어 OCR 없음  ·  결과 문구를 읽을 수 없습니다." :
@@ -563,14 +575,18 @@ namespace PointKey
                             }
                         }
                         if (outcomes != null) outcomes.Sample(b,sequence.CastId,Elapsed);
+                        if (!waiting) ObserveEnergy(frame,b);
                         if (!waiting) Thread.Sleep(12);
                         else if (Elapsed < nextScan) Thread.Sleep((int)Math.Max(1,Math.Min(8,nextScan-Elapsed)));
                     }
+                    normal = !cancelled;
                 }
+                catch (OperationCanceledException) { if (!cancelled) throw; }
                 finally
                 {
                     clock.Stop();
                     LogScanSummary();
+                    if (Totals != null) MeasureEnd(frame,normal);
                     if (outcomes != null)
                         Log(string.Format("결과 문구 검사 {0}회  ·  글자 후보가 있던 화면 {1}회  ·  최장 판독 대기 {2}ms",
                             outcomes.Checks,outcomes.WithLabels,outcomes.SlowestMs));

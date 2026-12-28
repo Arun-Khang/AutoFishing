@@ -26,7 +26,7 @@ $params = @(
     '/r:System.Runtime.dll','/r:System.Runtime.WindowsRuntime.dll',
     "/r:$meta\Windows.Media.winmd","/r:$meta\Windows.Foundation.winmd","/r:$meta\Windows.Globalization.winmd",
     "/r:$meta\Windows.Graphics.winmd","/r:$meta\Windows.Storage.winmd",
-    "/win32manifest:$buildRoot\PointKey.manifest",
+    "/resource:$buildRoot\SearchIcon.png,SearchIcon.png","/resource:$buildRoot\SearchField.png,SearchField.png",
     "/resource:$buildRoot\Main.xaml,Main.xaml","/resource:$buildRoot\Skill.png,Skill.png","/resource:$buildRoot\SkillSquare.png,SkillSquare.png",
     "/resource:$buildRoot\GoldMark.dat,GoldMark.dat",
     "/resource:$buildRoot\Fishing.png,Fishing.png",
@@ -39,7 +39,7 @@ if ($CheckSource) {
     $params += @('/target:exe','/main:CheckUI')
 } else {
     $out = Join-Path $OutputDir '당신이 잠든 사이에.exe'
-    $params += '/target:winexe'
+    $params += @('/target:winexe',"/win32manifest:$buildRoot\PointKey.manifest")
 }
 $params += "/out:$out"
 if ($CheckSource) { $params+=$CheckSource }

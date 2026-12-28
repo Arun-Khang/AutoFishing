@@ -19,7 +19,7 @@ using WF = System.Windows.Forms;
 
 [assembly: AssemblyTitle("당신이 잠든 사이에")]
 [assembly: AssemblyProduct("당신이 잠든 사이에")]
-[assembly: AssemblyVersion("1.14.0.0")]
+[assembly: AssemblyVersion("1.15.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace PointKey
@@ -63,7 +63,7 @@ namespace PointKey
         private D.Size markSize;
         private readonly Queue<string> history = new Queue<string>();
         private readonly DispatcherTimer ticker = new DispatcherTimer();
-        private const string Title = "당신이 잠든 사이에  ·  1.14";
+        private const string Title = "당신이 잠든 사이에  ·  1.15";
 
         public Controller()
         {
@@ -107,7 +107,7 @@ namespace PointKey
             UI<RadioButton>("Manual").Checked += delegate { KeyMode(); };
             UI<RadioButton>("ByTime").Checked += delegate {
                 count = limit.Text; limit.Text = seconds; UI<TextBlock>("Unit").Text = "초";
-                UI<TextBlock>("LimitHint").Text = "첫 동작부터 대기 시간을 포함해 계산합니다.";
+                UI<TextBlock>("LimitHint").Text = "시작 집계 이후 낚시 대기 시간도 포함합니다.";
             };
             UI<RadioButton>("ByCount").Checked += delegate {
                 seconds = limit.Text; limit.Text = count; UI<TextBlock>("Unit").Text = "회";
@@ -132,7 +132,8 @@ namespace PointKey
                     if (win.Pid == pid) { targets.SelectedItem = win; break; }
         }
 
-        // Only a user click on the dedicated restart button can request UAC.
+        // The production manifest requests elevation on launch. Keep the button
+        // as a fallback for locally hosted or custom builds.
         // No settings, input commands or file names are accepted from the old instance.
         private void RestartWithConsent()
         {
@@ -476,6 +477,8 @@ namespace PointKey
             }
             if (run && stopVk == 0) { Message("다른 중단 키를 지정해 주세요.",true); return; }
             StopOverlay overlay = null;
+            Engine completed = null;
+            string runError = null;
             System.Threading.Mutex session = null;
             busy = true; abort = false;
             try
@@ -507,7 +510,7 @@ namespace PointKey
                 bool gameMark = matcher is Exclamation && CenterSignal;
                 var engine = new Engine(target,client,points.ToArray(),KeyInterop.VirtualKeyFromKey(manualKey),
                     timed ? 0 : n, timed ? n*1000L : 0, matcher,threshold,Linked,stopVk,AutoRefill,
-                    canReadKorean,markSize,gameMark ? 2000 : 800,CenterSignal);
+                    canReadKorean,markSize,gameMark ? 2000 : 800,CenterSignal,trackSession: CenterSignal);
                 running = engine;
                 overlay = new StopOverlay(target.Handle,Label(stopKey));
                 overlay.Show();
@@ -515,7 +518,7 @@ namespace PointKey
                 await Task.Run((Action)engine.Run);
                 Message(engine.Cancelled ? "사용자가 정지했습니다." : timed ? "설정한 시간이 지났습니다." : "설정한 횟수를 완료했습니다.",false);
             }
-            catch (Exception e) { Message(e.GetBaseException().Message,true); }
+            catch (Exception e) { runError = e.GetBaseException().Message; Message(runError,true); }
             finally
             {
                 if (session != null) session.Dispose();
@@ -530,6 +533,7 @@ namespace PointKey
                     foreach (string entry in running.History) history.Enqueue(entry);
                     history.Enqueue(DateTime.Now.ToString("HH:mm:ss.fff") + "    실행 종료  ·  " + UI<TextBlock>("Hint").Text);
                     while (history.Count > 300) history.Dequeue();
+                    completed = running;
                     running=null;
                 }
                 Main.Title=Title;
@@ -538,18 +542,22 @@ namespace PointKey
                 Main.Activate();
                 busy=false;
             }
+            if (completed != null && completed.Totals != null && completed.HasMeasurements)
+                RunSummary.Show(Main,completed.Totals,completed.Cycles,completed.Failures,completed.Refills,
+                    completed.Elapsed,completed.Cancelled,runError);
         }
 
         private void Guide()
         {
             MessageBox.Show(Main,
-                "1. 대상 창을 선택하세요. ‘관리자로 다시 열기’가 보이면 권한을 맞춘 뒤 ‘위치 지정’을 누릅니다. 화면에서 3~5곳을 클릭한 뒤 Enter로 저장하세요. 우클릭은 되돌리기, Tab은 도구 이동, Esc는 취소입니다.\n\n" +
+                "1. 실행 시 Windows 관리자 권한을 승인하세요. 대상 창을 선택한 뒤 ‘위치 지정’을 누릅니다. 화면에서 3~5곳을 클릭한 뒤 Enter로 저장하세요. 우클릭은 되돌리기, Tab은 도구 이동, Esc는 취소입니다.\n\n" +
                 "2. ‘아이콘 + 지정 키’가 기본입니다. 키 버튼을 눌러 낚시 키(기본 A)를 바꾸세요. 처음에 낚시 아이콘이 없으면 B를 한 번 누르고 3초 후 한 번만 다시 찾습니다. 아이콘이 확인되면 지정 키로 시작하고, 없으면 설정 창으로 돌아옵니다. ‘직접 지정’은 아이콘 확인을 생략합니다.\n\n" +
                 "3. 로스트아크에서는 어느 위치에 던져도 게임 창 중앙의 민트색 사각형 안에서만 느낌표를 찾습니다. 다른 프로그램은 던진 위치를 기준으로 합니다. ‘인식 테스트’는 키 입력 없이 같은 범위를 검사합니다.\n\n" +
                 "4. 시작 버튼 또는 이 창에서 F8을 누르세요. 가려진 첫 위치는 다른 위치로 바꿉니다. 다시 누를 때는 원래 위치만 사용합니다. 기본 금색 느낌표는 물빛에 따라 색 차이를 보정합니다. 로스트아크에서는 던진 뒤 1.5초부터 새 표시를 확인하고 2초가 지난 뒤에만 반응합니다. 같은 곳에서 0.06초 이상 간격으로 확인하며 반응 시한은 1.5초입니다. 정상 입력 후 7초를 기다립니다.\n\n" +
                 "5. 한국어 OCR로 게임 창 전체에서 결과를 읽습니다. 로스트아크에서는 느낌표 대기 중 새로 뜬 ‘길드 미션 달성’만 1회로 셉니다. 추가 입력 없이 7초 후 다음 위치로 이동합니다. 일반 낚시 후의 같은 문구는 중복으로 세지 않습니다. 실패 시 3초 후, 던진 뒤 아무 결과도 확인하지 못하면 20초에 다시 던집니다. 실패와 결과 미확인은 완료 횟수에서 제외합니다. 시간 종료와 중단 키가 우선합니다.\n\n" +
                 "6. 자동 보충을 켜면 ‘생명의 기운이 부족합니다.’ 알림을 Windows 한국어 OCR로 읽습니다. 중급 생명의 기운 회복물약에 한해 수량을 최대로 설정하고 사용합니다. 보충 결과가 불분명하면 추가로 사용하지 않고 멈춥니다. ‘보충 확인’은 화면만 검사합니다.\n\n" +
-                "중단 후 ‘입력 기록’에서 감지 범위, 이미지 일치 횟수, 검사 간격과 입력 이유를 확인할 수 있습니다. 프로그램을 닫으면 기록이 사라집니다. 화면 캡처나 Windows 표준 키 입력이 차단된 환경에서는 작동하지 않을 수 있습니다.",
+                "7. 로스트아크에서는 인벤토리와 통합 검색을 닫고 시작하세요. 시작과 정상 종료 때 I로 인벤토리를 열어 ‘생명의 결정’을 검색합니다. 결과 창은 귀속을 뺀 보유량 차이와 회복을 반영한 기운 소모량을 표시합니다. 직접 중단하면 인벤토리를 다시 열지 않습니다.\n\n" +
+                "중단 후 ‘입력 기록’에서 집계와 입력 이유를 확인할 수 있습니다. 앱을 닫으면 기록이 사라집니다.",
                 "당신이 잠든 사이에 사용법", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }

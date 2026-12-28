@@ -214,7 +214,7 @@ namespace PointKey
         {
             if (SetCursorPos(screenPoint.X, screenPoint.Y)) return null;
             int err = Marshal.GetLastWin32Error();
-            return err == 5 ? "마우스 이동 권한이 없습니다. 대상과 포인트키의 실행 권한을 확인하세요. (오류 5)" :
+            return err == 5 ? "마우스 이동 권한이 없습니다. 대상 창과 프로그램의 실행 권한을 확인하세요. (오류 5)" :
                 "Windows가 마우스 이동을 거부했습니다. (오류 " + err + ") 창 모드와 실행 권한을 확인하세요.";
         }
         internal static Point CursorPosition()
@@ -240,11 +240,18 @@ namespace PointKey
             return new Input {Type = 1, Scan = (ushort)(code & 255), Flags = 8u | (extended ? 1u : 0u)};
         }
 
+        // KEYEVENTF_UNICODE sends the exact Korean search string without
+        // changing the IME or reading/replacing the user's clipboard.
+        internal static Input Unicode(char c)
+        {
+            return new Input { Type = 1, Scan = c, Flags = 0x0004 };
+        }
+
         internal static void MouseButton(bool release)
         {
             var input = new Input { Type = 0, MouseFlags = release ? 4u : 2u };
             if (SendInput(1,ref input,Marshal.SizeOf(typeof(Input))) != 1)
-                throw new InvalidOperationException("Windows에서 물약 창 마우스 입력을 거부했습니다. 실행 권한을 확인하세요.");
+                throw new InvalidOperationException("Windows에서 마우스 입력을 거부했습니다. 실행 권한을 확인하세요.");
         }
 
         internal static void Send(Input stroke, bool up)

@@ -1,0 +1,331 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Text.RegularExpressions;
+
+namespace PointKey
+{
+    // All locations are offsets into one game-client snapshot. This class
+    // never takes a screenshot, sends input or reads the clipboard.
+    internal sealed class CrystalReader : IDisposable
+    {
+        private readonly KoreanOcr ocr = new KoreanOcr();
+        private readonly Bitmap icon = Reference("SearchIcon.png");
+        private readonly Bitmap placeholder = Reference("SearchField.png");
+
+        private static Bitmap Reference(string name)
+        {
+            using (Stream s = typeof(CrystalReader).Assembly.GetManifestResourceStream(name))
+            using (var image = new Bitmap(s)) return new Bitmap(image);
+        }
+
+        public void Dispose()
+        {
+            icon.Dispose();
+            placeholder.Dispose();
+        }
+
+        private sealed unsafe class View : IDisposable
+        {
+            private readonly Bitmap image;
+            private readonly BitmapData bits;
+            internal readonly int Width, Height, Pitch;
+            internal readonly int* Data;
+            internal View(Bitmap frame)
+            {
+                image = frame;
+                Width = image.Width;
+                Height = image.Height;
+                var format = frame.PixelFormat == PixelFormat.Format32bppRgb
+                    ? PixelFormat.Format32bppRgb : PixelFormat.Format32bppArgb;
+                bits = image.LockBits(new Rectangle(Point.Empty, image.Size), ImageLockMode.ReadOnly, format);
+                Data = (int*)bits.Scan0;
+                Pitch = bits.Stride / 4;
+            }
+            public void Dispose() { image.UnlockBits(bits); }
+        }
+
+        private static bool Brass(int c)
+        {
+            int r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
+            return r >= 115 && r - b >= 12 && g - b >= 2 && r - g >= 1 && r - g <= 37;
+        }
+
+        // Locate opposite edges of the ring. Match the stem and square
+        // button border as well, since the results window has a wide button.
+        internal unsafe Rectangle FindIcon(Bitmap frame)
+        {
+            Rectangle best = Rectangle.Empty;
+            double score = .71;
+            using (var v = new View(frame))
+            using (var t = new View(icon))
+            for (int y = 12; y < v.Height - 14; ++y)
+            {
+                int* row = v.Data + y*v.Pitch;
+                for (int left = 9; left < v.Width - 17; ++left)
+                {
+                    if (!Brass(row[left]) || Brass(row[left-1])) continue;
+                    for (int right = left+11; right <= Math.Min(left+38,v.Width-9); ++right)
+                    {
+                        if (!Brass(row[right]) || Brass(row[right-1])) continue;
+                        int middle = (left+right)/2;
+                        int bg = row[middle];
+                        if ((bg & 255) - (bg >> 16 & 255) < 11 || (bg >> 8 & 255) > 100) continue;
+                        for (int step = -2; step <= 2; ++step)
+                        {
+                            double scale = (right-left+step*.5)/18;
+                            int x = (int)Math.Round(middle - 25.5*scale);
+                            int top = (int)Math.Round(y - 24.5*scale);
+                            for (int dx=-1; dx<=1; ++dx)
+                            {
+                                var box = new Rectangle(x+dx,top,Round(55*scale),Round(53*scale));
+                                if (box.X < -1 || top < -1 || box.Right > v.Width+1 || box.Bottom > v.Height+1) continue;
+                                int outside = 0;
+                                for (int j=12; j<=40; j+=7)
+                                {
+                                    int* check = v.Data+(top+Round(j*scale))*v.Pitch;
+                                    if ((check[box.X+Round(3*scale)] >> 8 & 255)<33) ++outside;
+                                    if ((check[box.Right-Round(3*scale)] >> 8 & 255)<33) ++outside;
+                                }
+                                if (outside<8) continue;
+                                double fit = Similarity(v,t,box,new Rectangle(5,5,45,43),2,63);
+                                if (fit < .71) continue;
+                                if (!best.IsEmpty && !best.Contains(middle,y)) return Rectangle.Empty;
+                                if (fit <= score) continue;
+                                score = fit;
+                                best = Rectangle.Intersect(box,new Rectangle(Point.Empty,frame.Size));
+                            }
+                        }
+                    }
+                }
+            }
+            return best;
+        }
+
+        private static int Round(double value) { return (int)Math.Round(value); }
+
+        // Compare just the useful pixels, independently of the rest of the HUD.
+        private static unsafe double Similarity(View v, View t, Rectangle box, Rectangle region, int step, int baseline)
+        {
+            double a = 0, b = 0;
+            for (int y = region.Top; y < region.Bottom; y += step)
+            {
+                int iy = box.Y + (2*y+1)*box.Height/(2*t.Height);
+                if ((uint)iy >= (uint)v.Height) return 0;
+                for (int x = region.Left; x < region.Right; x += step)
+                {
+                    int ix = box.X + (2*x+1)*box.Width/(2*t.Width);
+                    if ((uint)ix >= (uint)v.Width) return 0;
+                    int p = (v.Data[iy*v.Pitch+ix] >> 8 & 255) - baseline;
+                    int q = (t.Data[y*t.Pitch+x] >> 8 & 255) - baseline;
+                    a += p*q;
+                    b += p*p+q*q;
+                }
+            }
+            return b > 0 ? 2*a/b : 0;
+        }
+
+        private static bool FieldBackground(int c)
+        {
+            int r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
+            return (uint)(r-21) <= 41 && (uint)(g-r-1) < 7 && (uint)(b-g-1) < 10;
+        }
+
+        // A long uninterrupted horizontal strip of the input background
+        // localizes the field cheaply before the Korean OCR calls.
+        private unsafe List<Rectangle> Fields(Bitmap frame, bool entered)
+        {
+            var found = new List<Rectangle>();
+            using (var view = new View(frame))
+            for (int y = 0; y < view.Height; y += 2)
+            {
+                int* row = view.Data + y*view.Pitch;
+                for (int i = 0; i < view.Width; ++i)
+                {
+                    if (!FieldBackground(row[i])) continue;
+                    int first = i;
+                    while (i < view.Width && FieldBackground(row[i])) ++i;
+                    int width = i-first;
+                    if (width < 120 || width > 1120) continue;
+                    int middle = first + width*4/5, top = y, bottom = y+1;
+                    while (top>0 && y-top<90 && FieldBackground(view.Data[(top-1)*view.Pitch+middle])) --top;
+                    while (bottom<view.Height && bottom-top<=90 && FieldBackground(view.Data[bottom*view.Pitch+middle])) ++bottom;
+                    int h = bottom-top;
+                    if (h < 18 || h > 82 || y > top+h/4) continue;
+                    double aspect = width/(double)h;
+                    // The provided placeholder is a tightly cropped fragment.
+                    bool fragment = !entered && aspect >= 4.7 && aspect < 6;
+                    if (!fragment && (aspect < 13.3 || aspect > 18)) continue;
+                    double scale = fragment ? width/(double)placeholder.Width : width/516.0;
+                    var field = new Rectangle(first+Round((fragment ? 2 : 3)*scale),
+                        (top+bottom)/2-Round(9*scale),Round(132*scale),Round(18*scale));
+                    // Long dark game panels are common. Only keep candidates with
+                    // substantial neutral lettering in the expected location.
+                    if (field.Left < 0 || field.Top < 0 || field.Right > view.Width || field.Bottom > view.Height) continue;
+                    int ink = 0;
+                    for (int j=field.Top; j<field.Bottom; j+=2)
+                    for (int x=field.Left; x<field.Right; x+=2)
+                    {
+                        int c = view.Data[j*view.Pitch+x];
+                        if ((c >> 16 & 255) > 100 && Math.Abs((c >> 16 & 255)-(c & 255))<20) ++ink;
+                    }
+                    if (ink*60 < field.Width*field.Height) continue;
+                    if (found.Exists(delegate(Rectangle r) { return r.Contains(field.X+field.Width/2,field.Y+field.Height/2); })) continue;
+                    found.Add(field);
+                    if (found.Count > 16) return new List<Rectangle>();
+                }
+            }
+            return found;
+        }
+
+        internal Rectangle FindField(Bitmap frame)
+        {
+            Rectangle result = Rectangle.Empty;
+            foreach (Rectangle field in Fields(frame,false))
+            {
+                var text = Relative(field,-3,-6,158,30);
+                if (!Matches(frame,text,"아이템이름검색",false))
+                {
+                    using (var view = new View(frame))
+                    using (var t = new View(placeholder))
+                        if (Similarity(view,t,Relative(field,-2,-10,196,37),
+                            new Rectangle(2,9,132,19),1,27) < .88) continue;
+                }
+                if (!result.IsEmpty) return Rectangle.Empty;
+                result = field;
+            }
+            return result;
+        }
+
+        internal Rectangle FindEnteredField(Bitmap frame)
+        {
+            Rectangle result = Rectangle.Empty;
+            foreach (Rectangle field in Fields(frame,true))
+            {
+                if (!HasSearch(frame,field)) continue;
+                if (!result.IsEmpty) return Rectangle.Empty;
+                result = field;
+            }
+            return result;
+        }
+
+        private static Rectangle Relative(Rectangle field, int x, int y, int width, int height)
+        {
+            double s = field.Width / 132.0;
+            return new Rectangle(field.X+Round(x*s),field.Y+Round(y*s),Round(width*s),Round(height*s));
+        }
+
+        internal bool HasSearch(Bitmap frame, Rectangle field)
+        {
+            if (field.Width < 79 || field.Width > 285 || field.Height < 10) return false;
+            // A search row has a second, wide magnifier button to the right.
+            // This also distinguishes the pre-existing query from any item label.
+            Rectangle lens = Relative(field,539,-20,55,53);
+            if (!new Rectangle(Point.Empty,frame.Size).Contains(lens)) return false;
+            bool found = false;
+            using (var view = new View(frame))
+            using (var t = new View(icon))
+            for (int dy=-4; dy<=4 && !found; ++dy)
+            for (int dx=-10; dx<=10 && !found; ++dx)
+            {
+                var candidate = lens;
+                candidate.Offset(dx,dy);
+                found = Similarity(view,t,candidate,new Rectangle(12,11,32,32),1,60) > .60;
+            }
+            return found && Matches(frame,Relative(field,-3,-5,171,28),"생명의결정",false);
+        }
+
+        private bool Matches(Bitmap frame, Rectangle crop, string expected, bool cyan)
+        {
+            return Read(frame,crop,2,cyan) == expected || Read(frame,crop,3,cyan) == expected;
+        }
+
+        private unsafe string Read(Bitmap frame, Rectangle crop, int scale, bool cyan)
+        {
+            crop.Intersect(new Rectangle(Point.Empty,frame.Size));
+            if (crop.Width < 24 || crop.Height < 8) return "";
+            using (var b = new Bitmap(crop.Width*scale+32,crop.Height*scale+32, PixelFormat.Format32bppRgb))
+            {
+                using (var g = Graphics.FromImage(b))
+                {
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                    g.Clear(Color.FromArgb(24,26,30));
+                    g.DrawImage(frame,new Rectangle(16,16,crop.Width*scale,crop.Height*scale),crop,GraphicsUnit.Pixel);
+                }
+                var pixels = new byte[b.Width*b.Height];
+                using (var view = new View(b))
+                for (int y=0; y<view.Height; ++y)
+                for (int x=0; x<view.Width; ++x)
+                {
+                    int c = view.Data[y*view.Pitch+x], red = c >> 16 & 255;
+                    pixels[y*view.Width+x] = (byte)(255-(cyan ? Math.Max(0,(c & 255)-red) : red));
+                }
+                return Regex.Replace(ocr.Recognize(pixels,b.Width,b.Height).Text,@"\s+","");
+            }
+        }
+
+        // Cyan suffix ink rejects a bound entry even if OCR drops "(귀속)".
+        // Also require the saturated green item, not the faded bound variant.
+        private static unsafe bool Unbound(Bitmap frame, Rectangle field, int row)
+        {
+            Rectangle item = Relative(field,0,47+row,54,54);
+            Rectangle suffix = Relative(field,166,50+row,64,22);
+            var full = new Rectangle(Point.Empty,frame.Size);
+            if (!full.Contains(item) || !full.Contains(suffix)) return false;
+            using (var view = new View(frame))
+            {
+                int green = 0;
+                for (int y = item.Top; y < item.Bottom; ++y)
+                for (int x = item.Left; x < item.Right; ++x)
+                {
+                    int c = view.Data[y*view.Pitch+x], g = c >> 8 & 255;
+                    if (g > 115 && g-(c & 255)>55 && g-(c >> 16 & 255)>24) ++green;
+                }
+                if (green*16 < item.Width*item.Height) return false;
+                for (int y = suffix.Top; y < suffix.Bottom; ++y)
+                for (int x = suffix.Left; x < suffix.Right; ++x)
+                {
+                    int c = view.Data[y*view.Pitch+x];
+                    if ((c & 255)-(c >> 16 & 255)>115) return false;
+                }
+            }
+            return true;
+        }
+
+        private static int? Quantity(string text)
+        {
+            var match = Regex.Match(text,@"^[xX×]([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$");
+            int value;
+            if (!match.Success || !int.TryParse(match.Groups[1].Value.Replace(",",""),out value)) return null;
+            return value;
+        }
+
+        internal int? ReadCount(Bitmap frame, Rectangle field)
+        {
+            if (!HasSearch(frame,field)) return null;
+            int? count = null;
+            for (int row = 0; row < 140; row += 70)
+            {
+                if (!Unbound(frame,field,row)) continue;
+                if (!Matches(frame,Relative(field,64,47+row,204,27),"생명의결정",true)) continue;
+                if (count.HasValue) return null;
+                var crop = Relative(field,64,75+row,180,24);
+                int? first = null;
+                foreach (int scale in new[] { 2, 3, 1, 4 })
+                {
+                    int? found = Quantity(Read(frame,crop,scale,false));
+                    if (!found.HasValue) continue;
+                    if (first.HasValue && first != found) return null;
+                    if (first.HasValue) { count = found; break; }
+                    first = found;
+                }
+                if (!count.HasValue) return null;
+            }
+            return count;
+        }
+    }
+}

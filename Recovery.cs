@@ -203,6 +203,7 @@ namespace PointKey
                 return finder.FindBar(frame,out open);
             }, 2400, "생명의 기운 표시와 + 버튼을 찾지 못해 보충을 중단했습니다.");
             double before = Energy(frame,open,finder.LastBarWidth);
+            int? beforeUse = ReadEnergy(initial,frame);
             MouseAction(open,open,surface,delegate {
                 Snap(frame);
                 Point again;
@@ -241,8 +242,10 @@ namespace PointKey
             MouseAction(use,use,row,delegate {
                 Snap(frame);
                 Point button;
-                return SameRow(finder,frame,row) && finder.IsMaximum(frame,row)
-                    && finder.FindUse(frame,row,out button) && Close(use,button);
+                if (!SameRow(finder,frame,row) || !finder.IsMaximum(frame,row)
+                    || !finder.FindUse(frame,row,out button) || !Close(use,button)) return false;
+                if (Totals != null) Totals.BeforeUse(beforeUse);
+                return true;
             });
 
             // There is deliberately no retry of Use. Wait for the row to
@@ -283,6 +286,13 @@ namespace PointKey
                 Rectangle other;
                 return !finder.FindRow(frame,out other) && finder.FindBar(frame,out plus) && Close(open,plus);
             }, 3200, "보충 창이 닫혔는지 확인하지 못해 낚시를 재개하지 않았습니다.");
+            if (Totals != null)
+            {
+                int? afterUse = ReadEnergy(initial,frame,beforeUse,8);
+                Totals.AfterUse(afterUse);
+                Log("기운 회복  ·  사용 전 " + SessionTotals.Number(beforeUse) + "  ·  사용 후 " +
+                    SessionTotals.Number(afterUse) + "  ·  누적 회복 " + SessionTotals.Number(Totals.Recovered));
+            }
         }
     }
 }

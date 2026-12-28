@@ -1,0 +1,83 @@
+﻿using System;
+using System.Globalization;
+
+namespace PointKey
+{
+    // Values are scoped to one run. Unknown readings must never turn into zero.
+    internal sealed class SessionTotals
+    {
+        public int? EnergyStart { get; private set; }
+        public int? EnergyEnd { get; private set; }
+        public int? Recovered { get; private set; }
+        public int? CrystalsStart { get; set; }
+        public int? CrystalsEnd { get; set; }
+        private int? previous;
+        private bool usingPotion;
+
+        internal void Begin(int? value)
+        {
+            EnergyStart = previous = value;
+            Recovered = 0;
+        }
+
+        // Also count stable increases observed between casts, e.g. passive recovery.
+        internal void Observe(int? value)
+        {
+            if (!value.HasValue || usingPotion) return;
+            if (value > previous)
+            {
+                long? sum = (long?)Recovered + value - previous;
+                Recovered = sum <= int.MaxValue ? (int?)sum : null;
+            }
+            previous = value;
+        }
+
+        internal void BeforeUse(int? value)
+        {
+            Observe(value);
+            previous = value;
+            usingPotion = true;
+        }
+
+        internal void AfterUse(int? value)
+        {
+            if (!usingPotion) return;
+            usingPotion = false;
+            if (value.HasValue && previous.HasValue && value > previous) Observe(value);
+            else { Recovered = null; previous = value; }
+        }
+
+        internal void End(int? value)
+        {
+            if (usingPotion) AfterUse(value);
+            else Observe(value);
+            EnergyEnd = value;
+        }
+
+        public int? Consumed
+        {
+            get
+            {
+                long? result = (long?)EnergyStart + Recovered - EnergyEnd;
+                return !usingPotion && result >= 0 && result <= int.MaxValue ? (int?)result : null;
+            }
+        }
+
+        public int? Gained { get { return CrystalsEnd - CrystalsStart; } }
+        internal static string Number(int? value)
+        {
+            return value.HasValue ? value.Value.ToString("N0",CultureInfo.InvariantCulture) : "확인 불가";
+        }
+
+        internal string EnergyLine
+        {
+            get { return "생명의 기운  ·  시작 " + Number(EnergyStart) + "  ·  회복 " + Number(Recovered) +
+                "  ·  종료 " + Number(EnergyEnd) + "  ·  총 소모 " + Number(Consumed); }
+        }
+        internal string CrystalLine
+        {
+            get { return "생명의 결정 (귀속 제외)  ·  시작 " + Number(CrystalsStart) + "  ·  종료 " +
+                Number(CrystalsEnd) + "  ·  " + (Gained < 0 ? "순변동 " : "획득 ") + Number(Gained); }
+        }
+    }
+}
