@@ -38,7 +38,7 @@ if ($CheckSource) {
     $out = Join-Path $OutputDir 'CheckUI.exe'
     $params += @('/target:exe','/main:CheckUI')
 } else {
-    $out = Join-Path $OutputDir '당신이 자는 사이에.exe'
+    $out = Join-Path $OutputDir '당신이 잠든 사이에.exe'
     $params += '/target:winexe'
 }
 $params += "/out:$out"

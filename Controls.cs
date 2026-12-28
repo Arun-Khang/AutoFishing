@@ -209,7 +209,7 @@ namespace PointKey
             panel.Children.Add(close);
             panel.Children.Add(box);
             var dialog = new Window {
-                Owner = Main, Icon = Main.Icon, Title = "입력 기록  ·  당신이 자는 사이에",
+                Owner = Main, Icon = Main.Icon, Title = "입력 기록  ·  당신이 잠든 사이에",
                 ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 FontFamily = Main.FontFamily, FontSize = 13, Background = Main.Background,
                 Width = Math.Min(850,SystemParameters.WorkArea.Width-12), MinWidth = 410,

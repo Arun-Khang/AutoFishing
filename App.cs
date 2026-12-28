@@ -17,9 +17,9 @@ using D = System.Drawing;
 using DI = System.Drawing.Imaging;
 using WF = System.Windows.Forms;
 
-[assembly: AssemblyTitle("당신이 자는 사이에")]
-[assembly: AssemblyProduct("당신이 자는 사이에")]
-[assembly: AssemblyVersion("1.13.0.0")]
+[assembly: AssemblyTitle("당신이 잠든 사이에")]
+[assembly: AssemblyProduct("당신이 잠든 사이에")]
+[assembly: AssemblyVersion("1.14.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace PointKey
@@ -39,7 +39,7 @@ namespace PointKey
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.GetBaseException().Message, "당신이 자는 사이에", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(ex.GetBaseException().Message, "당신이 잠든 사이에", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
     }
@@ -63,7 +63,7 @@ namespace PointKey
         private D.Size markSize;
         private readonly Queue<string> history = new Queue<string>();
         private readonly DispatcherTimer ticker = new DispatcherTimer();
-        private const string Title = "당신이 자는 사이에  ·  1.13";
+        private const string Title = "당신이 잠든 사이에  ·  1.14";
 
         public Controller()
         {
@@ -122,7 +122,7 @@ namespace PointKey
             UI<Button>("Guide").Click += delegate { Guide(); };
             ticker.Interval = TimeSpan.FromMilliseconds(250);
             ticker.Tick += delegate {
-                if (running != null) Main.Title = string.Format("당신이 자는 사이에  ·  {0}  ·  {1}회  ·  {2} 중단", running.State, running.Cycles,Label(stopKey));
+                if (running != null) Main.Title = string.Format("당신이 잠든 사이에  ·  {0}  ·  {1}회  ·  {2} 중단", running.State, running.Cycles,Label(stopKey));
             };
             Reload();
             string[] args = Environment.GetCommandLineArgs();
@@ -550,7 +550,7 @@ namespace PointKey
                 "5. 한국어 OCR로 게임 창 전체에서 결과를 읽습니다. 로스트아크에서는 느낌표 대기 중 새로 뜬 ‘길드 미션 달성’만 1회로 셉니다. 추가 입력 없이 7초 후 다음 위치로 이동합니다. 일반 낚시 후의 같은 문구는 중복으로 세지 않습니다. 실패 시 3초 후, 던진 뒤 아무 결과도 확인하지 못하면 20초에 다시 던집니다. 실패와 결과 미확인은 완료 횟수에서 제외합니다. 시간 종료와 중단 키가 우선합니다.\n\n" +
                 "6. 자동 보충을 켜면 ‘생명의 기운이 부족합니다.’ 알림을 Windows 한국어 OCR로 읽습니다. 중급 생명의 기운 회복물약에 한해 수량을 최대로 설정하고 사용합니다. 보충 결과가 불분명하면 추가로 사용하지 않고 멈춥니다. ‘보충 확인’은 화면만 검사합니다.\n\n" +
                 "중단 후 ‘입력 기록’에서 감지 범위, 이미지 일치 횟수, 검사 간격과 입력 이유를 확인할 수 있습니다. 프로그램을 닫으면 기록이 사라집니다. 화면 캡처나 Windows 표준 키 입력이 차단된 환경에서는 작동하지 않을 수 있습니다.",
-                "당신이 자는 사이에 사용법", MessageBoxButton.OK, MessageBoxImage.Information);
+                "당신이 잠든 사이에 사용법", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 }

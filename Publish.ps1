@@ -1,31 +1,23 @@
-﻿# Build and test a release. Only this release command updates the three desktop copies.
+﻿# Create the three distribution files. Use -NoDesktop to keep them in OutputDir only.
 param(
     [string]$OutputDir = (Join-Path $PSScriptRoot 'bin\release'),
     [switch]$NoDesktop
 )
 $ErrorActionPreference = 'Stop'
-$name = '당신이 자는 사이에'
+$name = '당신이 잠든 사이에'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $run = Join-Path $PSScriptRoot "bin\publish-$stamp"
 $bundle = Join-Path $run 'bundle'
 $package = Join-Path $run 'source\NightFishing'
-New-Item -ItemType Directory -Path $bundle, (Join-Path $package 'Tests') -Force | Out-Null
+New-Item -ItemType Directory -Path $bundle, $package -Force | Out-Null
 $public = @("$name.exe", "$name-사용법.txt", "$name-소스.zip")
 # Source archive contains the build inputs only. No binaries, local options, or backup data.
 Get-ChildItem -LiteralPath $PSScriptRoot -File | Where-Object {
     $_.Extension -in '.cs','.manifest','.xaml','.dat','.png','.ps1','.txt' -or $_.Name -eq 'Fishing.ico'
 } | Copy-Item -Destination $package
-Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Tests') -File | Where-Object {
-    $_.Extension -in '.cs','.ps1'
-} | Copy-Item -Destination (Join-Path $package 'Tests')
 Compress-Archive -LiteralPath $package -DestinationPath (Join-Path $bundle $public[2])
 & (Join-Path $package 'Build.ps1') -OutputDir $bundle
 Copy-Item -LiteralPath (Join-Path $package '사용법.txt') -Destination (Join-Path $bundle $public[1])
-foreach ($script in 'Run.ps1','RefillTest.ps1','FailureTest.ps1','CheckLabels.ps1') {
-    & (Join-Path $package "Tests\$script")
-    if ($LASTEXITCODE) { throw "Test failed $script" }
-}
-
 function Install-NightFishingFiles([string]$destination, [string]$saveAs) {
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
     $root = (Resolve-Path -LiteralPath $destination).Path

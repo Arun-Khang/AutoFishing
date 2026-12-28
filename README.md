@@ -1,12 +1,12 @@
-# AutoFishing · 당신이 자는 사이에
+# 당신이 잠든 사이에
 
 Windows에서 선택한 게임 창의 낚시 표시를 인식해 지정한 키를 입력합니다. 로스트아크에서는 등록한 3~5곳 중 한 곳에 던지고, 카메라가 움직여도 게임 창 중앙에서 금색 느낌표를 찾습니다.
 
-**[Windows용 실행 파일 다운로드](https://github.com/Arun-Khang/AutoFishing/releases/download/v1.13/AutoFishing-v1.13.exe)** · [한국어 사용법](./사용법.txt) · [v1.13 배포 내역](https://github.com/Arun-Khang/AutoFishing/releases/tag/v1.13)
+**[당신이 잠든 사이에.exe 다운로드](https://raw.githubusercontent.com/Arun-Khang/AutoFishing/downloads/v1.14/%EB%8B%B9%EC%8B%A0%EC%9D%B4%20%EC%9E%A0%EB%93%A0%20%EC%82%AC%EC%9D%B4%EC%97%90.exe)** · [한국어 사용법](./사용법.txt) · [v1.14 배포 내역](https://github.com/Arun-Khang/AutoFishing/releases/tag/v1.14)
 
 ## 시작하기
 
-1. Windows 10 또는 11 64비트에서 `AutoFishing-v1.13.exe`를 실행합니다. .NET Framework 4.8 이상이 필요합니다. 이미지와 아이콘은 실행 파일에 포함되어 있습니다.
+1. Windows 10 또는 11 64비트에서 위 링크로 받은 `당신이 잠든 사이에.exe`를 실행합니다. .NET Framework 4.8 이상이 필요합니다. 이미지와 아이콘은 실행 파일에 포함되어 있습니다.
 2. 대상 창을 선택하고 **위치 지정**에서 던질 곳 3~5개를 클릭한 뒤 저장합니다.
 3. 낚시 키가 게임 설정과 같은지 확인합니다. 기본 키는 **A**입니다. **인식 테스트**에서는 키를 보내지 않습니다.
 4. 반복 횟수 또는 실행 시간을 정합니다. 프로그램 창에서 **F8**로 시작하고 실행 중 **F8**로 중단합니다. 중단 키는 변경할 수 있습니다.
@@ -35,7 +35,7 @@ Windows PowerShell에서 저장소 폴더를 열고 다음 명령을 실행합�
 .\Build.ps1
 ```
 
-생성된 파일은 `bin\당신이 자는 사이에.exe`입니다. 모의 화면을 사용하는 테스트와 배포 파일 생성을 함께 실행하려면 다음 명령을 사용합니다.
+생성된 파일은 `bin\당신이 잠든 사이에.exe`입니다. 실행 파일과 사용법, 소스 ZIP을 함께 만들려면 다음 명령을 실행합니다.
 
 ```powershell
 .\Publish.ps1 -NoDesktop
