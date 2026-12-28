@@ -1,0 +1,12 @@
+/bin/
+/bin-test/
+/obj/
+/.vs/
+*.user
+*.suo
+*.exe
+*.pdb
+*.log
+*.zip
+options.txt
+Thumbs.db
