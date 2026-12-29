@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -42,10 +42,9 @@ namespace PointKey
         private float scale;
         private Preflight report;
         private const int ReportWidth = 490, ReportHeight = 342;
-        private const int LiveWidth = 836, LiveHeight = 68, NarrowWidth = 450, NarrowHeight = 124;
+        private const int LiveWidth = 704, LiveHeight = 68, NarrowWidth = 440, NarrowHeight = 110;
         private string liveState;
         private long elapsed;
-        private int completed, failed;
         private int? current, spent, net;
         private bool oldEnergy, oldCrystals, narrow;
         private Rectangle reserved;
@@ -80,19 +79,17 @@ namespace PointKey
 
         // Called on the UI thread. Comparing the raw values keeps the 250 ms
         // polling tick allocation-free while the numbers and state are unchanged.
-        internal void SetLive(string state, long elapsedSeconds, int cycles, int failures,
+        internal void SetLive(string state, long elapsedSeconds,
             int? energy, int? consumed, int? gained, bool energyStale, bool crystalsStale, Rectangle avoid)
         {
             if (disposed) return;
             if (state == "이미지 대기") state = "입질 대기 중";
-            bool changed = state != liveState || elapsedSeconds != elapsed || completed != cycles ||
-                failed != failures || energy != current || consumed != spent || gained != net ||
+            bool changed = state != liveState || elapsedSeconds != elapsed ||
+                energy != current || consumed != spent || gained != net ||
                 energyStale != oldEnergy || crystalsStale != oldCrystals;
             if (!changed && avoid == reserved) return;
             liveState = state;
             elapsed = elapsedSeconds;
-            completed = cycles;
-            failed = failures;
             current = energy;
             spent = consumed;
             net = gained;
@@ -330,7 +327,7 @@ namespace PointKey
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
                 g.FillPath(panel,face);
                 g.DrawPath(line,face);
-                int y = fold ? 8 : 10;
+                int y = fold ? 15 : 10;
                 g.FillEllipse(mint,19,y+7,7,7);
                 float stateWidth = g.MeasureString(liveState,label).Width;
                 using (var smaller = stateWidth > 143 ?
@@ -338,30 +335,32 @@ namespace PointKey
                     g.DrawString(liveState,smaller ?? label,mint,new RectangleF(29,y,146,20),text);
                 string clock = string.Format(CultureInfo.InvariantCulture,"{0:00}:{1:00}:{2:00}",
                     elapsed/3600,elapsed/60%60,elapsed%60);
-                g.DrawString(clock,number,Brushes.White,new RectangleF(16,y+19,150,28),text);
-                g.DrawLine(line,179,y+3,179,y+43);
-                Metric(g,191,y,76,"완료",completed,false,false,label,number,Brushes.White,muted,amber,text);
-                Metric(g,268,y,76,"실패",failed,false,false,label,number,failed>0 ? amber : Brushes.White,muted,amber,text);
-                g.DrawLine(line,345,y+3,345,y+43);
+                g.DrawString(clock,number,Brushes.White,fold ? new RectangleF(155,11,130,28) :
+                    new RectangleF(16,y+19,150,28),fold ? center : text);
+                if (fold) g.DrawLine(line,19,47,w-19,47);
+                else g.DrawLine(line,179,y+3,179,y+43);
 
-                int left = fold ? 16 : 358, row = fold ? 65 : y;
-                if (fold) g.DrawLine(line,19,61,w-19,61);
-                Metric(g,left,row,106,"현재 기운",current,oldEnergy,false,label,number,mint,muted,amber,text);
-                Metric(g,left+110,row,107,"추정 소모",spent,oldEnergy,false,label,number,Brushes.White,muted,amber,text);
-                int box = left + (fold ? 251 : 220);
-                using (var card = Rounded(box,row-2,fold ? 167 : 147,52,9))
+                int left = fold ? 16 : 192, row = fold ? 51 : y;
+                Metric(g,left,row,106,"현재 기운",current,oldEnergy,false,label,number,Brushes.White,muted,amber,text);
+                int usage = left+108, box = left+254;
+                using (var card = Rounded(usage,row-2,138,52,9))
+                using (var tint = new SolidBrush(Color.FromArgb(28,52,211,172)))
+                    g.FillPath(tint,card);
+                Metric(g,usage+9,row,121,"기운 소모량 (추정)",spent,oldEnergy,false,label,number,mint,muted,amber,text);
+                using (var card = Rounded(box,row-2,154,52,9))
                 using (var tint = new SolidBrush(Color.FromArgb(31,75,169,253)))
                     g.FillPath(tint,card);
                 string caption = oldCrystals && net.HasValue ? "결정" :
                     net < 0 ? "결정 변동 · 귀속 제외" : "결정 획득 · 귀속 제외";
                 Metric(g,box+8,row,137,caption,net,oldCrystals,true,label,number,blue,muted,amber,text);
 
-                int slot = w-105;
-                g.DrawString("중단",label,muted,new RectangleF(slot,y,96,20),center);
                 float chip = Math.Min(93,Math.Max(40,g.MeasureString(key,keyFont).Width+13));
-                using (var badge = Rounded(slot+(96-chip)/2,y+21,chip,24,6))
+                float keyX = fold ? w-17-chip : w-57-chip/2, keyY = fold ? 13 : y+21;
+                g.DrawString("중단",label,muted,fold ? new RectangleF(keyX-44,y,39,20) :
+                    new RectangleF(w-105,y,96,20),center);
+                using (var badge = Rounded(keyX,keyY,chip,24,6))
                     g.FillPath(mint,badge);
-                g.DrawString(key,keyFont,panel,new RectangleF(slot,y+20,96,25),center);
+                g.DrawString(key,keyFont,panel,new RectangleF(keyX,keyY-1,chip,25),center);
             }
             return image;
         }

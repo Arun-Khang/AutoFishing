@@ -19,7 +19,7 @@ using WF = System.Windows.Forms;
 
 [assembly: AssemblyTitle("당신이 잠든 사이에")]
 [assembly: AssemblyProduct("당신이 잠든 사이에")]
-[assembly: AssemblyVersion("1.17.0.0")]
+[assembly: AssemblyVersion("1.18.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace PointKey
@@ -64,7 +64,7 @@ namespace PointKey
         private D.Size markSize;
         private readonly Queue<string> history = new Queue<string>();
         private readonly DispatcherTimer ticker = new DispatcherTimer();
-        private const string Title = "당신이 잠든 사이에  ·  1.17";
+        private const string Title = "당신이 잠든 사이에  ·  1.18";
 
         public Controller()
         {
@@ -125,11 +125,11 @@ namespace PointKey
             ticker.Interval = TimeSpan.FromMilliseconds(250);
             ticker.Tick += delegate {
                 if (running == null) return;
-                Main.Title = string.Format("당신이 잠든 사이에  ·  {0}  ·  {1}회  ·  {2} 중단", running.State, running.Cycles,Label(stopKey));
+                Main.Title = string.Format("당신이 잠든 사이에  ·  {0}  ·  {1} 중단",running.State,Label(stopKey));
                 if (overlay == null || !running.FishingStarted) return;
                 var live = running.Meters;
-                if (live == null) overlay.SetLive(null,0,0,0,null,null,null,false,false,D.Rectangle.Empty);
-                else overlay.SetLive(running.State,running.Elapsed/1000,running.Cycles,running.Failures,
+                if (live == null) overlay.SetLive(null,0,null,null,null,false,false,D.Rectangle.Empty);
+                else overlay.SetLive(running.State,running.Elapsed/1000,
                     live.Energy,live.Consumed,live.Gained,live.EnergyStale,live.CrystalsStale,live.Panel);
             };
             Reload();
@@ -223,8 +223,8 @@ namespace PointKey
         {
             if (UI<RadioButton>("ByCount").IsChecked != true) return;
             UI<TextBlock>("LimitHint").Text = CenterSignal && canReadKorean
-                ? "‘길드 미션 달성’도 1회로 셉니다. 실패는 제외합니다."
-                : "두 입력을 1회로 셉니다. 감지된 실패는 제외합니다.";
+                ? "설정한 반복 횟수에 도달하면 자동으로 종료합니다."
+                : "두 번의 키 입력을 한 번의 반복으로 봅니다.";
         }
 
         private void Update()
@@ -234,7 +234,7 @@ namespace PointKey
             retry.Text = CenterSignal
                 ? (canReadKorean ? "실패 3초  ·  결과 미확인 20초" : "결과 미확인 시 20초 후 재시도")
                 : (canReadKorean ? "실패 시 3초 후 재시도" : "재시도에 한국어 OCR 필요");
-            retry.ToolTip = CenterSignal ? "느낌표와 결과 문구를 확인하지 못하면 던진 뒤 20초에 다른 위치로 다시 던집니다. 완료와 실패 횟수는 그대로 유지합니다." : null;
+            retry.ToolTip = CenterSignal ? "느낌표와 결과 문구를 확인하지 못하면 던진 뒤 20초에 다른 위치로 다시 던집니다." : null;
             UI<TextBlock>("AreaHint").Text = CenterSignal ? "게임 창 중앙만 감지" : target == null ? "인식 기준" : "던진 위치 주변 감지";
             UI<Button>("Pick").ToolTip = CenterSignal ? "던질 곳을 3~5곳 지정하세요. 민트색 사각형은 게임 창 중앙의 감지 범위입니다." :
                 "선택한 점에 마우스를 올려 감지 범위를 미리 확인하세요.";
@@ -543,7 +543,7 @@ namespace PointKey
                 ticker.Start();
                 await Task.Run((Action)engine.Run);
                 Message(engine.Cancelled ? "사용자가 정지했습니다." : only ? "사전 점검을 마쳤습니다." :
-                    timed ? "설정한 시간이 지났습니다." : "설정한 횟수를 완료했습니다.",false);
+                    timed ? "설정한 시간이 지났습니다." : "설정한 반복 횟수에 도달했습니다.",false);
             }
             catch (Exception e)
             {
@@ -570,10 +570,14 @@ namespace PointKey
                     foreach (string entry in running.History) history.Enqueue(entry);
                     if (running.FishingStarted)
                     {
-                        string key = Label(KeyInterop.KeyFromVirtualKey(running.Key));
-                        UI<TextBlock>("Hint").Text = string.Format("완료 {0}회  ·  실패 {5}회  ·  보충 {4}회  ·  {3} 키 {1}번  ·  {2:0.0}초",running.Cycles,running.Total,running.Elapsed/1000.0,key,running.Refills,running.Failures);
+                        var hint = UI<TextBlock>("Hint");
+                        var totals = running.Totals;
+                        string details = string.Format("보충 {0}회  ·  {1} 키 {2}번  ·  {3:0.0}초",
+                            running.Refills,Label(KeyInterop.KeyFromVirtualKey(running.Key)),running.Total,running.Elapsed/1000.0);
+                        hint.Text = totals == null ? details : ResultHint(totals);
+                        hint.ToolTip = totals == null ? details : totals.EnergyLine + "\n" + totals.CrystalLine;
                         RememberSamples(running);
-                        history.Enqueue(DateTime.Now.ToString("HH:mm:ss.fff") + "    실행 종료  ·  " + UI<TextBlock>("Hint").Text);
+                        history.Enqueue(DateTime.Now.ToString("HH:mm:ss.fff") + "    실행 종료  ·  " + details);
                     }
                     running=null;
                 }
@@ -587,8 +591,16 @@ namespace PointKey
             if (report != null && (completed == null || !completed.FishingStarted))
                 PreflightView.Show(Main,report,runError,abort || (completed != null && completed.Cancelled));
             else if (completed != null && completed.Totals != null && completed.HasMeasurements)
-                RunSummary.Show(Main,completed.Totals,completed.Cycles,completed.Failures,completed.Refills,
+                RunSummary.Show(Main,completed.Totals,completed.Refills,
                     completed.Elapsed,completed.Cancelled,runError);
+        }
+
+        internal static string ResultHint(SessionTotals totals)
+        {
+            int? gain = totals.LatestGain;
+            string label = totals.Provisional ? "결정 변동 (마지막 확인)" : gain < 0 ? "결정 변동" : "결정 획득";
+            return "기운 소모 " + SessionTotals.Number(totals.Consumed) + "  ·  " + label + " " +
+                (gain > 0 ? "+" : "") + SessionTotals.Number(gain);
         }
 
         private void Guide()
@@ -598,7 +610,7 @@ namespace PointKey
                 "2. ‘아이콘 + 지정 키’가 기본입니다. 키 버튼을 눌러 낚시 키(기본 A)를 바꾸세요. 처음에 낚시 아이콘이 없으면 B를 한 번 누르고 3초 후 한 번만 다시 찾습니다. 아이콘이 확인되면 지정 키로 시작하고, 없으면 설정 창으로 돌아옵니다. ‘직접 지정’은 아이콘 확인을 생략합니다.\n\n" +
                 "3. 로스트아크에서는 어느 위치에 던져도 게임 창 중앙의 민트색 사각형 안에서만 느낌표를 찾습니다. 다른 프로그램은 던진 위치를 기준으로 합니다. ‘인식 테스트’는 키 입력 없이 같은 범위를 검사합니다. 해상도를 바꾸면 위치를 다시 지정하세요. 작은 숫자가 흐리면 게임 UI를 키워 보세요.\n\n" +
                 "4. 시작 버튼이나 F8을 누르면 사전 점검 결과가 3초간 표시됩니다. 주의 항목이 있어도 자동으로 시작하며 필수 항목 오류 시 멈춥니다. 다시 누를 때는 원래 위치만 사용합니다. 기본 금색 느낌표는 물빛에 따라 색 차이를 보정합니다. 로스트아크에서는 던진 뒤 1.5초부터 새 표시를 확인하고 2초가 지난 뒤에만 반응합니다. 같은 곳에서 0.06초 이상 간격으로 확인하며 반응 시한은 1.5초입니다. 정상 입력 후 7초를 기다립니다.\n\n" +
-                "5. 한국어 OCR로 게임 창 전체에서 결과를 읽습니다. 로스트아크에서는 느낌표 대기 중 새로 뜬 ‘길드 미션 달성’만 1회로 셉니다. 추가 입력 없이 7초 후 다음 위치로 이동합니다. 일반 낚시 후의 같은 문구는 중복으로 세지 않습니다. 실패 시 3초 후, 던진 뒤 아무 결과도 확인하지 못하면 20초에 다시 던집니다. 실패와 결과 미확인은 완료 횟수에서 제외합니다. 시간 종료와 중단 키가 우선합니다.\n\n" +
+                "5. 한국어 OCR로 게임 창 전체에서 결과를 읽습니다. 로스트아크에서 느낌표를 기다리던 중 ‘길드 미션 달성’이 새로 뜨면 추가 입력 없이 7초 후 다음 위치로 이동합니다. 실패 시 3초 후, 던진 뒤 아무 결과도 확인하지 못하면 20초에 다시 던집니다. 시간 종료와 중단 키가 우선합니다.\n\n" +
                 "6. 자동 보충을 켜면 ‘생명의 기운이 부족합니다.’ 알림을 Windows 한국어 OCR로 읽습니다. 중급 생명의 기운 회복물약에 한해 수량을 최대로 설정하고 사용합니다. 보충 결과가 불분명하면 추가로 사용하지 않고 멈춥니다. ‘보충 확인’은 화면만 검사합니다.\n\n" +
                 "7. 인벤토리가 열려 있으면 그대로 사용합니다. 통합 검색은 중앙과 낚시 위치를 가리지 않게 옆에 두세요. 실행 중 현재 기운과 추정 소모량, 귀속을 뺀 결정 증감을 표시합니다. 정상 종료 때 직접 연 창은 유지하며 중단 키를 누르면 추가 입력을 멈춥니다.\n\n" +
                 "중단 후 ‘입력 기록’에서 집계와 입력 이유를 확인할 수 있습니다. 앱을 닫으면 기록이 사라집니다.",

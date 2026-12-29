@@ -66,8 +66,8 @@ namespace PointKey
             };
         }
 
-        private static FrameworkElement Content(Window owner, SessionTotals totals, int cycles, int failures,
-            int refills, long elapsedMs, bool cancelled, string error)
+        private static FrameworkElement Content(Window owner, SessionTotals totals, int refills,
+            long elapsedMs, bool cancelled, string error)
         {
             bool failed = !string.IsNullOrWhiteSpace(error);
             var panel = new StackPanel { Width = 518, Margin = new Thickness(22,18,22,18) };
@@ -82,8 +82,8 @@ namespace PointKey
             });
             panel.Children.Add(header);
             var time = TimeSpan.FromMilliseconds(Math.Max(0L,elapsedMs));
-            var line = Text(string.Format("실행 시간 {0:00}:{1:00}:{2:00}    ·    완료 {3:N0}회    ·    실패 {4:N0}회    ·    보충 {5:N0}회",
-                (long)time.TotalHours,time.Minutes,time.Seconds,cycles,failures,refills),13,Muted);
+            var line = Text(string.Format("실행 시간 {0:00}:{1:00}:{2:00}    ·    기운 보충 {3:N0}회",
+                (long)time.TotalHours,time.Minutes,time.Seconds,refills),13,Muted);
             line.Margin = new Thickness(0,6,0,15);
             panel.Children.Add(line);
             var cards = new UniformGrid { Columns = 2, Rows = 1, Margin = new Thickness(-6,0,-6,0) };
@@ -120,7 +120,7 @@ namespace PointKey
             return panel;
         }
 
-        internal static void Show(Window owner, SessionTotals totals, int cycles, int failures, int refills,
+        internal static void Show(Window owner, SessionTotals totals, int refills,
             long elapsedMs, bool cancelled, string error)
         {
             if (totals == null || !owner.IsVisible || owner.Dispatcher.HasShutdownStarted) return;
@@ -132,7 +132,7 @@ namespace PointKey
                 MaxWidth = SystemParameters.WorkArea.Width - 12, MaxHeight = SystemParameters.WorkArea.Height - 12,
                 Content = new Viewbox {
                     StretchDirection = StretchDirection.DownOnly,
-                    Child = Content(owner,totals,cycles,failures,refills,elapsedMs,cancelled,error)
+                    Child = Content(owner,totals,refills,elapsedMs,cancelled,error)
                 }
             };
             TextOptions.SetTextFormattingMode(dialog,TextFormattingMode.Display);

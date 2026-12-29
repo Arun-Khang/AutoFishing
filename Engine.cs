@@ -415,7 +415,7 @@ namespace PointKey
             {
                 bool done = sequence.IsDone(Elapsed);
                 state = done ? "길드 미션 달성 · 완료" : "길드 미션 달성 · 7초 대기";
-                Log("길드 미션 달성 감지  ·  추가 입력 없이 1회 완료  ·  " +
+                Log("길드 미션 달성 감지  ·  추가 입력 생략  ·  " +
                     (done ? "종료 조건 도달" : "7초 대기") + "  ·  " + AreaLabel(monitor.LastHit));
             }
             else return false;
@@ -593,7 +593,7 @@ namespace PointKey
                                 else if (sequence.ExpireCast(Elapsed))
                                 {
                                     LogScanSummary();
-                                    Log("20초 동안 결과 미확인  ·  완료·실패 횟수 유지  ·  다음 위치 선택");
+                                    Log("20초 동안 결과 미확인  ·  다음 위치 선택");
                                     state = "결과 미확인 · 다시 던지기";
                                     continue;
                                 }
