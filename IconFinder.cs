@@ -11,7 +11,7 @@ namespace PointKey
     {
         private readonly SquareFinder square;
         public bool SquareMatch { get; private set; }
-        private const int MinWidth = 41, MaxWidth = 83;
+        private const int MinWidth = 27, MaxWidth = 83;
         private readonly int[,] source = new int[47, 31];
         private readonly Pattern[] coarse;
         private readonly Pattern[,] fine = new Pattern[MaxWidth + 1, 3];
@@ -45,7 +45,8 @@ namespace PointKey
             for (int w = MinWidth; w <= MaxWidth; ++w)
             {
                 int h = (w * 49 + 27) / 55;
-                if ((w - MinWidth) % 3 == 0 || w == 55)
+                // Keep the original scales (41, 44, ...) and cover half-size HUDs.
+                if (w == MinWidth || w % 3 == 2 || w == 55)
                     list.Add(Build(w, h, true));
                 for (int dy = -1; dy <= 1; ++dy)
                     fine[w, dy + 1] = Build(w, h + dy, false);
@@ -60,7 +61,7 @@ namespace PointKey
         {
             var p = new Pattern { W = w, H = h, Ax = 29 * w / 110, Ay = 29 * h / 98 };
             var list = new List<Pixel>();
-            int step = sparse ? 6 : 2;
+            int step = sparse ? (w < 41 ? 4 : 6) : 2;
             for (int y = 2; y < h; y += step)
             {
                 double sy = (y + 0.5) * 49 / h - 0.5;
@@ -136,18 +137,20 @@ namespace PointKey
         {
             var list = new List<Candidate>();
             // Gold cap, flanked by blue, with the lower amber cylinder below it.
-            for (int y = 9; y < height - 22; ++y)
+            for (int y = 6; y < height - 15; ++y)
             {
                 int* row = data + y * pitch;
-                for (int x = 9; x < width - 25; ++x)
+                for (int x = 6; x < width - 18; ++x)
                 {
                     int c = row[x];
                     if (Warmth(c) < 62 || (c >> 8 & 255) < 100 || (c >> 8 & 255) - (c & 255) < 27) continue;
                     int rg = (c >> 16 & 255) - (c >> 8 & 255);
                     if (rg < -20 || rg > 85) continue;
-                    if (Warmth(row[x - 6]) > -35 && Warmth(row[x - 9]) > -35) continue;
-                    if (Warmth(row[x + 13]) > -30 && Warmth(row[x + 20]) > -30) continue;
-                    if (Warmth(row[x - 6 * pitch]) > -12 && Warmth(row[x - 9 * pitch]) > -12) continue;
+                    // On a 27 px icon the old left probes land on or beyond the border.
+                    if (Warmth(row[x - 6]) > -35 && (x < 9 || Warmth(row[x - 9]) > -35)
+                        && Warmth(row[x - 4]) > -35) continue;
+                    if (Warmth(row[x + 13]) > -30 && (x + 20 >= width || Warmth(row[x + 20]) > -30)) continue;
+                    if (Warmth(row[x - 6 * pitch]) > -12 && (y < 9 || Warmth(row[x - 9 * pitch]) > -12)) continue;
                     foreach (Pattern p in coarse)
                     {
                         int left = x - p.Ax, top = y - p.Ay;
@@ -196,7 +199,7 @@ namespace PointKey
             Ambiguous = false;
             icon = Rectangle.Empty;
             int w = frame.Width, h = frame.Height;
-            if (w < MinWidth || h < 36) return false;
+            if (w < MinWidth || h < 23) return false;
             PixelFormat format = frame.PixelFormat == PixelFormat.Format32bppRgb
                 ? PixelFormat.Format32bppRgb : PixelFormat.Format32bppArgb;
             BitmapData data = frame.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, format);

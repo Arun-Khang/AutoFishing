@@ -99,14 +99,36 @@ namespace PointKey
                 (uint)(((color >> 16) & 255) - ((anchor >> 16) & 255) + 15) <= 30;
         }
 
-        public unsafe bool TryFind(Bitmap frame, int thresholdPercent, out Rectangle match)
+        // At five pixels wide, bicubic resampling can give the tapered
+        // shaft a gradual brightness ramp. It must still be unbroken.
+        private static unsafe bool SmoothShaft(int* shaft, int stride)
+        {
+            for (int k = 2; k <= 10; ++k)
+            {
+                int c = shaft[-k * stride];
+                if (!Pale(c) || !Similar(c, shaft[-(k+1) * stride])) return false;
+            }
+            return true;
+        }
+
+        public bool TryFind(Bitmap frame, int thresholdPercent, out Rectangle match)
+        {
+            return TryFind(frame, thresholdPercent, 0, out match);
+        }
+
+        // Use the actual client height even when the second check captures
+        // only the small patch around a candidate. Unknown sizes keep the
+        // original minimum to avoid accepting tiny glints on large displays.
+        internal unsafe bool TryFind(Bitmap frame, int thresholdPercent, int clientHeight, out Rectangle match)
         {
             if (thresholdPercent >= 100) return exact.TryFind(frame, thresholdPercent, out match);
             if (thresholdPercent < 80) throw new ArgumentOutOfRangeException("thresholdPercent");
             if (frame == null) throw new ArgumentNullException("frame");
             match = Rectangle.Empty;
             int w = frame.Width, h = frame.Height;
-            if (w < 6 || h < 26) return false;
+            bool compact = clientHeight > 0 && clientHeight <= 1080;
+            int minHeight = compact ? 22 : 26;
+            if (w < 5 || h < minHeight) return false;
             var format = frame.PixelFormat == PixelFormat.Format32bppRgb ?
                 PixelFormat.Format32bppRgb : PixelFormat.Format32bppArgb;
             BitmapData bits = frame.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, format);
@@ -131,7 +153,7 @@ namespace PointKey
                         if (r - l < 1 || r - l > 13) continue;
                         int center = (l + r + 1) / 2;
                         int end = y + 4;
-                        int stop = Math.Min(h - 6, y + 42);
+                        int stop = Math.Min(h - (compact ? 4 : 6), y + 42);
                         int green = (row[center] >> 8) & 255;
                         while (end < stop)
                         {
@@ -139,9 +161,9 @@ namespace PointKey
                             if (!Pale(c) || ((c >> 8) & 255) + 20 < green) break;
                             ++end;
                         }
-                        if (end >= stop || end < 18) continue;
+                        if (end >= stop || end < (compact ? 15 : 18)) continue;
                         // Test for a drop in green AND a warmer hue at the
-                        // neck before trying 41 scales. Bright water ripples
+                        // neck before fitting scales. Bright water ripples
                         // can vary in brightness without this hue change.
                         int shaft = origin[(long)(end-4) * stride + center];
                         if (!Pale(shaft)) continue;
@@ -150,16 +172,18 @@ namespace PointKey
                         int stable = 0;
                         for (int k = 2; k <= 10; ++k)
                             if (Similar(origin[(long)(end-k) * stride + center],shaft)) ++stable;
-                        if (stable < 7) continue;
+                        if (stable < 7 && (!compact || stable < 5 ||
+                            !SmoothShaft(origin + (long)end * stride + center, stride))) continue;
                         int upper = ((shaft >> 8) & 255) - 18;
                         bool orange = false;
-                        for (int k = 0; k <= 5; ++k)
+                        for (int k = 0; k <= 5 && end + k < h; ++k)
                         {
                             int neck = origin[(long)(end+k) * stride + center];
                             if (((neck >> 8) & 255) <= upper && Orange(neck,shaft)) { orange = true; break; }
                         }
                         if (!orange) continue;
-                        Fit(origin, stride, w, h, center, end, thresholdPercent, ref match, ref best);
+                        Fit(origin, stride, w, h, center, end, thresholdPercent,
+                            minHeight, stable < 7 ? 24 : 66, ref match, ref best);
                         if (best == 0) return true;
                     }
                 }
@@ -172,10 +196,9 @@ namespace PointKey
         private static int At(int y, int h) { return (2 * y + 1) * h / 88; }
 
         private unsafe void Fit(int* origin, int stride, int fw, int fh, int center, int end,
-                                int threshold, ref Rectangle match, ref int best)
+                                int threshold, int minHeight, int maxHeight, ref Rectangle match, ref int best)
         {
-            // Fit the active desktop profile's full 26..66 px range.
-            for (int h = 26; h <= 66; ++h)
+            for (int h = minHeight; h <= maxHeight; ++h)
             {
                 int w = (h * 10 + 22) / 44;
                 int left = center - w / 2;
@@ -218,6 +241,13 @@ namespace PointKey
                 if (!Gold(row[9*w/20]) || !Gold(row[11*w/20])) return int.MaxValue;
                 if (y >= At(12,h) && y <= At(29,h))
                 {
+                    // In a five-pixel glyph the taper can leave just the
+                    // center and one adjacent pixel fully inside the shaft.
+                    if (w == 5 && y > At(20,h))
+                    {
+                        if (!Gold(row[1]) && !Gold(row[3])) return int.MaxValue;
+                        continue;
+                    }
                     int side = y <= At(20,h) ? w/4 : 7*w/20;
                     for (int x = side; x < w-side; ++x)
                         if (!Gold(row[x])) return int.MaxValue;
@@ -230,7 +260,24 @@ namespace PointKey
                                  (line[At(34,h)*stride] >> 8) & 255);
             int rimG = Math.Max((line[At(35,h)*stride] >> 8) & 255,
                                 (line[At(36,h)*stride] >> 8) & 255);
-            if (stemG - neckG < 24 || rimG - neckG < (h < 34 ? 2 : 5)) return int.MaxValue;
+            if (stemG - neckG < 24) return int.MaxValue;
+            if (rimG - neckG < (h < 34 ? 2 : 5))
+            {
+                // At half scale the neck and rim can merge into one row.
+                // Both sides must then brighten or become distinctly more
+                // golden into the dot. Sunlit water can mask the brightness.
+                if (w != 5) return int.MaxValue;
+                int* waist = start + At(33,h) * stride;
+                int* lower = start + At(38,h) * stride;
+                for (int x = 1; x <= 3; x += 2)
+                {
+                    int a = waist[x], b = lower[x];
+                    int red = ((b >> 16) & 255) - ((a >> 16) & 255);
+                    int green = ((b >> 8) & 255) - ((a >> 8) & 255);
+                    int blue = (b & 255) - (a & 255);
+                    if (green < 25 && (red < 20 || red - blue < 40)) return int.MaxValue;
+                }
+            }
             if (!Wide(start,stride,w,h,6,13) || !Wide(start,stride,w,h,36,41))
                 return int.MaxValue;
             // The cap fades into the stem through intermediate gold tones,
@@ -258,7 +305,7 @@ namespace PointKey
             for (int y = 1; y < 43; ++y)
             {
                 int* row = start + At(y, h) * stride;
-                int margin = y < 20 || y >= 36 ? 2 : 3;
+                int margin = y < 20 || y >= 36 ? 2 : (w == 5 ? 4 : 3);
                 for (int x = margin; x < 10 - margin; ++x)
                 {
                     int t = reference[y * 10 + x];

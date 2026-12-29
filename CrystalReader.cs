@@ -56,8 +56,10 @@ namespace PointKey
 
         // Locate opposite edges of the ring. Match the stem and square
         // button border as well, since the results window has a wide button.
+        internal bool AmbiguousIcon { get; private set; }
         internal unsafe Rectangle FindIcon(Bitmap frame)
         {
+            AmbiguousIcon = false;
             Rectangle best = Rectangle.Empty;
             double score = .71;
             using (var v = new View(frame))
@@ -68,7 +70,7 @@ namespace PointKey
                 for (int left = 9; left < v.Width - 17; ++left)
                 {
                     if (!Brass(row[left]) || Brass(row[left-1])) continue;
-                    for (int right = left+11; right <= Math.Min(left+38,v.Width-9); ++right)
+                    for (int right = left+8; right <= Math.Min(left+38,v.Width-9); ++right)
                     {
                         if (!Brass(row[right]) || Brass(row[right-1])) continue;
                         int middle = (left+right)/2;
@@ -78,22 +80,31 @@ namespace PointKey
                         {
                             double scale = (right-left+step*.5)/18;
                             int x = (int)Math.Round(middle - 25.5*scale);
-                            int top = (int)Math.Round(y - 24.5*scale);
+                            int adjust = scale < .65 ? 1 : 0;
+                            for (int dy=-adjust; dy<=adjust; ++dy)
                             for (int dx=-1; dx<=1; ++dx)
                             {
+                                int top = (int)Math.Round(y - 24.5*scale)+dy;
                                 var box = new Rectangle(x+dx,top,Round(55*scale),Round(53*scale));
-                                if (box.X < -1 || top < -1 || box.Right > v.Width+1 || box.Bottom > v.Height+1) continue;
-                                int outside = 0;
+                                if (box.X < -1 || top < -1 || box.Right > v.Width || box.Bottom > v.Height+1) continue;
+                                int outside = 0, edgeLimit = scale < .65 ? 38 : 33;
                                 for (int j=12; j<=40; j+=7)
                                 {
                                     int* check = v.Data+(top+Round(j*scale))*v.Pitch;
-                                    if ((check[box.X+Round(3*scale)] >> 8 & 255)<33) ++outside;
-                                    if ((check[box.Right-Round(3*scale)] >> 8 & 255)<33) ++outside;
+                                    if ((check[box.X+Round(3*scale)] >> 8 & 255)<edgeLimit) ++outside;
+                                    if ((check[box.Right-Round(3*scale)] >> 8 & 255)<edgeLimit) ++outside;
                                 }
                                 if (outside<8) continue;
                                 double fit = Similarity(v,t,box,new Rectangle(5,5,45,43),2,63);
+                                // At half size, recheck close candidates with all template pixels.
+                                if (scale < .65 && fit >= .65 && fit < .71)
+                                    fit = Similarity(v,t,box,new Rectangle(5,5,45,43),1,63);
                                 if (fit < .71) continue;
-                                if (!best.IsEmpty && !best.Contains(middle,y)) return Rectangle.Empty;
+                                if (!best.IsEmpty && !best.Contains(middle,y))
+                                {
+                                    AmbiguousIcon = true;
+                                    return Rectangle.Empty;
+                                }
                                 if (fit <= score) continue;
                                 score = fit;
                                 best = Rectangle.Intersect(box,new Rectangle(Point.Empty,frame.Size));
@@ -140,7 +151,8 @@ namespace PointKey
         {
             var found = new List<Rectangle>();
             using (var view = new View(frame))
-            for (int y = 0; y < view.Height; y += 2)
+            // On a reduced HUD the only uninterrupted strip can be one pixel high.
+            for (int y = 0; y < view.Height; y += (view.Height < 1100 ? 1 : 2))
             {
                 int* row = view.Data + y*view.Pitch;
                 for (int i = 0; i < view.Width; ++i)
@@ -154,11 +166,11 @@ namespace PointKey
                     while (top>0 && y-top<90 && FieldBackground(view.Data[(top-1)*view.Pitch+middle])) --top;
                     while (bottom<view.Height && bottom-top<=90 && FieldBackground(view.Data[bottom*view.Pitch+middle])) ++bottom;
                     int h = bottom-top;
-                    if (h < 18 || h > 82 || y > top+h/4) continue;
+                    if (h < 14 || h > 82 || (y > top+h/4 && y < bottom-h/4)) continue;
                     double aspect = width/(double)h;
                     // The provided placeholder is a tightly cropped fragment.
                     bool fragment = !entered && aspect >= 4.7 && aspect < 6;
-                    if (!fragment && (aspect < 13.3 || aspect > 18)) continue;
+                    if (!fragment && (aspect < 11 || aspect > 21)) continue;
                     double scale = fragment ? width/(double)placeholder.Width : width/516.0;
                     var field = new Rectangle(first+Round((fragment ? 2 : 3)*scale),
                         (top+bottom)/2-Round(9*scale),Round(132*scale),Round(18*scale));
@@ -181,13 +193,62 @@ namespace PointKey
             return found;
         }
 
+        // A small grey hint is often indistinct for OCR. Compare the shape
+        // of the lettering at the displayed size, allowing rounding at subpixel
+        // scale. Subtract the means so a brighter hovered field still matches.
+        private unsafe bool SmallHint(Bitmap frame, Rectangle field)
+        {
+            if (field.Width >= 130 || field.Width < 62) return false;
+            using (var image = new View(frame))
+            foreach (int dw in new[] { 0, -1, 1, -2, 2 })
+            {
+                double scale = (field.Width+dw)/132.0;
+                int w = Round(placeholder.Width*scale), h = Round(placeholder.Height*scale);
+                using (var scaled = new Bitmap(w,h))
+                {
+                    using (var g = Graphics.FromImage(scaled))
+                    {
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.PixelOffsetMode = PixelOffsetMode.Half;
+                        g.DrawImage(placeholder,new Rectangle(0,0,w,h),new Rectangle(Point.Empty,placeholder.Size),GraphicsUnit.Pixel);
+                    }
+                    using (var t = new View(scaled))
+                    for (int dy=-2; dy<=2; ++dy)
+                    for (int dx=-4; dx<=4; ++dx)
+                    {
+                        int left = field.X-Round(2*scale)+dx, top = field.Y-Round(10*scale)+dy;
+                        int x0 = Round(2*scale), x1 = Round(134*scale);
+                        int y0 = Round(9*scale), y1 = Round(28*scale);
+                        if (left+x0 < 0 || top+y0 < 0 || left+x1 > image.Width || top+y1 > image.Height) continue;
+                        double xx=0, yy=0, xy=0, sx=0, sy=0;
+                        for (int y=y0; y<y1; ++y)
+                        for (int x=x0; x<x1; ++x)
+                        {
+                            int p = image.Data[(y+top)*image.Pitch+x+left] >> 8 & 255;
+                            int q = t.Data[y*t.Pitch+x] >> 8 & 255;
+                            xx+=p*p; yy+=q*q; xy+=p*q; sx+=p; sy+=q;
+                        }
+                        int n = (x1-x0)*(y1-y0);
+                        if (n*xy-sx*sy > .75*Math.Sqrt((n*xx-sx*sx)*(n*yy-sy*sy))) return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         internal Rectangle FindField(Bitmap frame)
+        {
+            return FindField(frame, false);
+        }
+
+        private Rectangle FindField(Bitmap frame, bool requireButton)
         {
             Rectangle result = Rectangle.Empty;
             foreach (Rectangle field in Fields(frame,false))
             {
+                if (requireButton && !HasButton(frame,field)) continue;
                 var text = Relative(field,-3,-6,158,30);
-                if (!Matches(frame,text,"아이템이름검색",false))
+                if (!SmallHint(frame,field) && !Matches(frame,text,"아이템이름검색",false))
                 {
                     using (var view = new View(frame))
                     using (var t = new View(placeholder))
@@ -198,6 +259,11 @@ namespace PointKey
                 result = field;
             }
             return result;
+        }
+
+        internal Rectangle InputField(Bitmap frame)
+        {
+            return FindField(frame, true);
         }
 
         internal Rectangle FindEnteredField(Bitmap frame)
@@ -218,9 +284,9 @@ namespace PointKey
             return new Rectangle(field.X+Round(x*s),field.Y+Round(y*s),Round(width*s),Round(height*s));
         }
 
-        internal bool HasSearch(Bitmap frame, Rectangle field)
+        private bool HasButton(Bitmap frame, Rectangle field)
         {
-            if (field.Width < 79 || field.Width > 285 || field.Height < 10) return false;
+            if (field.Width < 62 || field.Width > 285 || field.Height < 8) return false;
             // A search row has a second, wide magnifier button to the right.
             // This also distinguishes the pre-existing query from any item label.
             Rectangle lens = Relative(field,539,-20,55,53);
@@ -234,16 +300,42 @@ namespace PointKey
                 var candidate = lens;
                 candidate.Offset(dx,dy);
                 found = Similarity(view,t,candidate,new Rectangle(12,11,32,32),1,60) > .60;
+                if (!found && field.Width < 80)
+                {
+                    candidate.Width++;
+                    candidate.Height++;
+                    found = Similarity(view,t,candidate,new Rectangle(12,11,32,32),1,60) > .60;
+                }
             }
-            return found && Matches(frame,Relative(field,-3,-5,171,28),"생명의결정",false);
+            return found;
+        }
+
+        internal bool HasSearch(Bitmap frame, Rectangle field)
+        {
+            return HasButton(frame,field) && Matches(frame,Relative(field,-3,-5,171,28),"생명의결정",false);
+        }
+
+        // An unrelated query may already be on screen. Never overwrite it.
+        internal bool SearchOpen(Bitmap frame)
+        {
+            foreach (Rectangle field in Fields(frame,true))
+                if (HasButton(frame,field)) return true;
+            return false;
+        }
+
+        internal Rectangle RefreshButton(Bitmap frame, Rectangle field)
+        {
+            return HasSearch(frame,field) ? Relative(field,551,-4,28,21) : Rectangle.Empty;
         }
 
         private bool Matches(Bitmap frame, Rectangle crop, string expected, bool cyan)
         {
-            return Read(frame,crop,2,cyan) == expected || Read(frame,crop,3,cyan) == expected;
+            if (Read(frame,crop,2,cyan) == expected || Read(frame,crop,3,cyan) == expected) return true;
+            if (crop.Height >= 25) return false;
+            return Read(frame,crop,4,cyan)==expected || Read(frame,crop,5,cyan)==expected || Read(frame,crop,7,cyan)==expected;
         }
 
-        private unsafe string Read(Bitmap frame, Rectangle crop, int scale, bool cyan)
+        private unsafe string Read(Bitmap frame, Rectangle crop, int scale, bool cyan, bool boost = false)
         {
             crop.Intersect(new Rectangle(Point.Empty,frame.Size));
             if (crop.Width < 24 || crop.Height < 8) return "";
@@ -262,6 +354,7 @@ namespace PointKey
                 for (int x=0; x<view.Width; ++x)
                 {
                     int c = view.Data[y*view.Pitch+x], red = c >> 16 & 255;
+                    if (boost) red = Math.Min(255,Math.Max(0,(red-50)*3));
                     pixels[y*view.Width+x] = (byte)(255-(cyan ? Math.Max(0,(c & 255)-red) : red));
                 }
                 return Regex.Replace(ocr.Recognize(pixels,b.Width,b.Height).Text,@"\s+","");
@@ -298,7 +391,9 @@ namespace PointKey
 
         private static int? Quantity(string text)
         {
-            var match = Regex.Match(text,@"^[xX×]([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$");
+            // Antialiased grouping commas may look like dots. Still require
+            // the multiplier and exactly three digits per group.
+            var match = Regex.Match(text.Replace('.',','),@"^[xX×]([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$");
             int value;
             if (!match.Success || !int.TryParse(match.Groups[1].Value.Replace(",",""),out value)) return null;
             return value;
@@ -311,13 +406,17 @@ namespace PointKey
             for (int row = 0; row < 140; row += 70)
             {
                 if (!Unbound(frame,field,row)) continue;
-                if (!Matches(frame,Relative(field,64,47+row,204,27),"생명의결정",true)) continue;
+                if (!Matches(frame,Relative(field,64,47+row,204,field.Width < 105 ? 31 : 27),"생명의결정",true)) continue;
                 if (count.HasValue) return null;
-                var crop = Relative(field,64,75+row,180,24);
+                var crop = Relative(field,61,74+row,180,26);
                 int? first = null;
-                foreach (int scale in new[] { 2, 3, 1, 4 })
+                // At small sizes a softened multiplier can look like "1".
+                // Retry with contrast enhancement, keeping two agreeing reads.
+                bool small = crop.Height < 26;
+                int[] scales = small ? new[] { 3, 4, 5, 6, 3, 5, 6 } : new[] { 2, 3, 4, 1 };
+                for (int i = 0; i < scales.Length; ++i)
                 {
-                    int? found = Quantity(Read(frame,crop,scale,false));
+                    int? found = Quantity(Read(frame,crop,scales[i],false,small && i >= 4));
                     if (!found.HasValue) continue;
                     if (first.HasValue && first != found) return null;
                     if (first.HasValue) { count = found; break; }

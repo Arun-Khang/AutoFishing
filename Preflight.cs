@@ -68,7 +68,8 @@ namespace PointKey
                 for (int i=0;i<points.Length;++i)
                 {
                     Point point = new Point(window.X+points[i].X,window.Y+points[i].Y);
-                    string reason = window.Contains(point) ? Desktop.PointProblem(target,point) : "창 밖입니다.";
+                    string reason = Panel.Contains(points[i]) ? "통합 검색창을 옆으로 옮겨 주세요." :
+                        window.Contains(point) ? Desktop.PointProblem(target,point) : "창 밖입니다.";
                     if (reason == null) continue;
                     if (first==null) first=reason;
                     bad.Add((i+1).ToString());

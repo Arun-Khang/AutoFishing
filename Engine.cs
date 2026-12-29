@@ -230,7 +230,9 @@ namespace PointKey
             capture.Offset(b.Location);
             Desktop.Capture(capture,surface);
             Rectangle hit;
-            if (!matcher.TryFind(surface,threshold,out hit)) return Rectangle.Empty;
+            var gold = matcher as Exclamation;
+            if (!(gold != null ? gold.TryFind(surface,threshold,b.Height,out hit)
+                                : matcher.TryFind(surface,threshold,out hit))) return Rectangle.Empty;
             if (hit.Width <= 0 || hit.Height <= 0 || !new Rectangle(Point.Empty, surface.Size).Contains(hit))
                 return Rectangle.Empty;
             hit.Offset(area.Location);
@@ -292,6 +294,7 @@ namespace PointKey
             Rectangle b = Check();
             Point p = response ? cast.ScreenPoint : new Point(b.X + relative.X, b.Y + relative.Y);
             string label = (index + 1) + "번 위치";
+            if (Panel.Contains(relative)) return label + "가 통합 검색에 가려져 있습니다. 검색창을 옆으로 옮겨 주세요.";
             if (!b.Contains(p)) return label + "가 창 밖입니다. 위치를 다시 지정해 주세요.";
             bool moved = false;
             while (!Finished())
@@ -361,6 +364,7 @@ namespace PointKey
                 if (!b.Contains(actual) || Math.Abs(actual.X-p.X)>1 || Math.Abs(actual.Y-p.Y)>1 ||
                     (actual != p && !Desktop.BelongsTo(target,actual)))
                     throw new InvalidOperationException(label + "에서 던지기 직전에 커서가 이동하거나 가려져 중단했습니다.");
+                atCast = lastCrystal;
                 cast = new CastLocation(b,actual,templateSize,centerSignal);
             }
             Tap(stroke);
@@ -486,6 +490,7 @@ namespace PointKey
                         clock.Start();
                     }
                     FishingStarted = true;
+                    StartMeters();
                     var monitor = replenish ? new NoticeMonitor() : null;
                     outcomes = koreanAvailable ? new OutcomeMonitor(centerSignal) : null;
                     Log(outcomes == null ? "한국어 OCR 없음  ·  결과 문구를 읽을 수 없습니다." :
@@ -495,6 +500,7 @@ namespace PointKey
                     while (!Finished())
                     {
                         Rectangle b = Check();
+                        UpdateMeters();
                         if (DetectedOutcome(outcomes,b)) { nextScan = 0; continue; }
                         if (sequence.CheckingLastResult)
                         {
@@ -523,8 +529,18 @@ namespace PointKey
                             VerifyPosition(b);
                             LogScanSummary();
                             Log("생명의 기운 부족 문구 확인  ·  보충 시작");
+                            if (sampler != null)
+                            {
+                                UpdateMeters(true);
+                                sampler.Pause();
+                                UpdateMeters(true);
+                            }
                             try { Replenish(b,frame); }
                             catch (OperationCanceledException) { if (Finished()) break; throw; }
+                            finally
+                            {
+                                if (sampler != null && !Finished()) sampler.Resume(Totals.Current,energyDigits);
+                            }
                             if (Finished()) break;
                             ++refills;
                             Log("보충 결과 및 창 닫힘 확인");
@@ -589,7 +605,7 @@ namespace PointKey
                             }
                         }
                         if (outcomes != null) outcomes.Sample(b,sequence.CastId,Elapsed);
-                        if (!waiting) ObserveEnergy(frame,b);
+                        if (!waiting && sampler != null) RefreshIfNeeded(b,frame,false);
                         if (!waiting) Thread.Sleep(12);
                         else if (Elapsed < nextScan) Thread.Sleep((int)Math.Max(1,Math.Min(8,nextScan-Elapsed)));
                     }
@@ -601,6 +617,7 @@ namespace PointKey
                     clock.Stop();
                     LogScanSummary();
                     if (Totals != null && (report == null || FishingStarted)) MeasureEnd(frame,normal);
+                    else StopMeters();
                     if (outcomes != null)
                         Log(string.Format("결과 문구 검사 {0}회  ·  글자 후보가 있던 화면 {1}회  ·  최장 판독 대기 {2}ms",
                             outcomes.Checks,outcomes.WithLabels,outcomes.SlowestMs));

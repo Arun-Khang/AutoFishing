@@ -11,6 +11,9 @@ namespace PointKey
         public int? Recovered { get; private set; }
         public int? CrystalsStart { get; set; }
         public int? CrystalsEnd { get; set; }
+        public int? LastCrystals { get; set; }
+        internal int? Current { get { return previous; } }
+        internal int? UsedSoFar { get { return Used(previous); } }
         private int? previous;
         private bool usingPotion;
 
@@ -54,16 +57,16 @@ namespace PointKey
             EnergyEnd = value;
         }
 
-        public int? Consumed
+        private int? Used(int? end)
         {
-            get
-            {
-                long? result = (long?)EnergyStart + Recovered - EnergyEnd;
-                return !usingPotion && result >= 0 && result <= int.MaxValue ? (int?)result : null;
-            }
+            long? result = (long?)EnergyStart + Recovered - end;
+            return !usingPotion && result >= 0 && result <= int.MaxValue ? (int?)result : null;
         }
+        public int? Consumed { get { return Used(EnergyEnd); } }
 
         public int? Gained { get { return CrystalsEnd - CrystalsStart; } }
+        public bool Provisional { get { return !CrystalsEnd.HasValue && LastCrystals.HasValue; } }
+        public int? LatestGain { get { return (CrystalsEnd ?? LastCrystals) - CrystalsStart; } }
         internal static string Number(int? value)
         {
             return value.HasValue ? value.Value.ToString("N0",CultureInfo.InvariantCulture) : "확인 불가";
@@ -76,8 +79,8 @@ namespace PointKey
         }
         internal string CrystalLine
         {
-            get { return "생명의 결정 (귀속 제외)  ·  시작 " + Number(CrystalsStart) + "  ·  종료 " +
-                Number(CrystalsEnd) + "  ·  " + (Gained < 0 ? "순변동 " : "획득 ") + Number(Gained); }
+            get { return "생명의 결정 (귀속 제외)  ·  시작 " + Number(CrystalsStart) + (Provisional ? "  ·  마지막 확인 " : "  ·  종료 ") +
+                Number(CrystalsEnd ?? LastCrystals) + "  ·  " + (Provisional ? "확인 시점 변동 " : Gained < 0 ? "순변동 " : "획득 ") + Number(LatestGain); }
         }
     }
 }

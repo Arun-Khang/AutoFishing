@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -138,30 +138,33 @@ namespace PointKey
         // The counter, the maximum and the fill between the two symbols vary.
         public bool FindBar(Bitmap frame, out Point open)
         {
+            LastBarWidth = 0;
             open = Point.Empty;
             int width = 0;
             double best = 0;
             using (var v = new View(frame))
-            for (int y = 5; y < v.Height - 5; ++y)
+            for (int y = 4; y < v.Height - 4; ++y)
             {
                 int* line = v.Data + y * v.Pitch;
-                for (int i = 95; i < v.Width - 4; ++i)
+                for (int i = 70; i < v.Width - 4; ++i)
                 {
                     if (!Gold(line[i])) continue;
                     int left = i;
                     while (i < v.Width && Gold(line[i])) ++i;
                     int length = i - left;
-                    if (length < 4 || length > 23) continue;
+                    if (length < 3 || length > 23) continue;
                     int cx = (left + i - 1) / 2;
                     if (!Gold(line[cx-v.Pitch]) && !Gold(line[cx+1-v.Pitch])) continue;
                     if (!Gold(line[cx+v.Pitch]) && !Gold(line[cx+1+v.Pitch])) continue;
-                    for (int d = Math.Max(100, length * 13); d <= Math.Min(cx-5, Math.Min(322, length * 29)); ++d)
+                    // At half scale the two anchors are about 80 pixels apart.
+                    // Keep the combined template threshold unchanged for the smaller glyphs.
+                    for (int d = Math.Max(74, length * 12); d <= Math.Min(cx-5, Math.Min(322, length * 30)); ++d)
                     {
                         int p = line[cx-d], g = p >> 8 & 255;
                         if (g < 65 || g - (p & 255) < 48 || g - (p >> 16 & 255) < 21) continue;
                         double scale = d / 159.0;
                         double a = leaf.Score(v, cx-d, y, scale, scale);
-                        if (a < 0.80) continue;
+                        if (a < (d < 100 ? 0.77 : 0.80)) continue;
                         double b = plus.Score(v, cx, y, scale, scale);
                         int center = cx;
                         if (length % 2 == 0)
@@ -366,4 +369,5 @@ namespace PointKey
         }
     }
 }
+
 

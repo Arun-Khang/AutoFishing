@@ -41,12 +41,12 @@ namespace PointKey
             card.Children.Add(row);
         }
 
-        private static Border Metric(bool energy, int? before, int? after, int? change, int? recovered)
+        private static Border Metric(bool energy, int? before, int? after, int? change, int? recovered, bool provisional = false)
         {
             var body = new StackPanel();
             var accent = energy ? Teal : Blue;
             string title = energy ? "생명의 기운 총 소모" :
-                change < 0 ? "생명의 결정 보유량 변화" : "생명의 결정 획득";
+                provisional ? "결정 변동 · 마지막 확인" : change < 0 ? "생명의 결정 보유량 변화" : "생명의 결정 획득";
             body.Children.Add(Text(title,15,Ink,true));
             var number = Text(Amount(change,!energy),change.HasValue ? 30 : 19,change.HasValue ? accent : Muted,true);
             if (change.HasValue) number.FontFamily = new FontFamily("Segoe UI");
@@ -56,7 +56,7 @@ namespace PointKey
             });
             body.Children.Add(new Border { Height = 1, Background = Paint("#E1E8EF"), Margin = new Thickness(0,10,0,2) });
             Detail(body,"시작",Amount(before));
-            Detail(body,"종료",Amount(after));
+            Detail(body,provisional ? "마지막 확인" : "종료",Amount(after));
             if (energy) Detail(body,"회복량",Amount(recovered,true));
             else Detail(body,"집계 대상","귀속 제외");
             return new Border {
@@ -88,7 +88,7 @@ namespace PointKey
             panel.Children.Add(line);
             var cards = new UniformGrid { Columns = 2, Rows = 1, Margin = new Thickness(-6,0,-6,0) };
             cards.Children.Add(Metric(true,totals.EnergyStart,totals.EnergyEnd,totals.Consumed,totals.Recovered));
-            cards.Children.Add(Metric(false,totals.CrystalsStart,totals.CrystalsEnd,totals.Gained,null));
+            cards.Children.Add(Metric(false,totals.CrystalsStart,totals.CrystalsEnd ?? totals.LastCrystals,totals.LatestGain,null,totals.Provisional));
             panel.Children.Add(cards);
             if (failed)
             {
@@ -108,7 +108,8 @@ namespace PointKey
             };
             DockPanel.SetDock(close,Dock.Right);
             footer.Children.Add(close);
-            string hint = cancelled && !totals.CrystalsEnd.HasValue ? "직접 중단하면 인벤토리를 다시 열지 않습니다." :
+            string hint = totals.Provisional ? "결정은 마지막으로 확인한 수량까지 반영했습니다." :
+                cancelled && !totals.CrystalsEnd.HasValue ? "직접 중단하면 인벤토리에 추가 입력하지 않습니다." :
                 !totals.Gained.HasValue || !totals.Consumed.HasValue ? "일부 수치를 읽지 못했습니다. 입력 기록을 확인해 주세요." :
                 "총 소모량에는 중간에 회복한 기운이 포함됩니다.";
             var note = Text(hint,13,Muted);

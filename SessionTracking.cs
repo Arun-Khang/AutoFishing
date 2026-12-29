@@ -9,8 +9,17 @@ namespace PointKey
     {
         internal SessionTotals Totals { get; private set; }
         private bool startedMeasurement;
+        private int energyBarWidth;
+        private string EnergyIssue
+        {
+            get
+            {
+                if (!koreanAvailable) return "한국어 OCR 필요";
+                if (energyBarWidth == 0) return "기운 바 가림 확인";
+                return energyBarWidth < 153 ? "숫자 판독 불가 · 게임 UI를 키워 주세요" : "기운 숫자 가림·선명도 확인";
+            }
+        }
         internal bool HasMeasurements { get { return startedMeasurement; } }
-        private int sampledCast = -1;
 
         // Use wall time here. The fishing timer is paused during inventory checks.
         private void EnsureSession(Rectangle bounds, bool held = false)
@@ -44,6 +53,7 @@ namespace PointKey
         // if the same game window is still visible. No inventory input then.
         private int? ReadEnergy(Rectangle window, Bitmap frame, int? mustExceed = null, int attempts = 4)
         {
+            energyBarWidth = 0;
             if (!koreanAvailable || Totals == null) return null;
             bool finalRead = cancelled;
             try
@@ -58,27 +68,17 @@ namespace PointKey
                         if (!Desktop.IsActive(target) || Desktop.Bounds(target)!=window) break;
                         Desktop.Capture(window,frame);
                         int? next = reader.Read(frame);
+                        energyBarWidth = Math.Max(energyBarWidth,reader.BarWidth);
                         if (!Desktop.IsActive(target) || Desktop.Bounds(target)!=window) break;
                         if (!next.HasValue || next <= mustExceed || !VisibleInGame(window,reader.LastArea))
                         { prior = null; continue; }
-                        if (next == prior) return next;
+                        if (next == prior) { energyDigits = reader.LastArea; return next; }
                         prior = next;
                     }
                 }
             }
             catch (Exception ex) { Log("기운 판독 생략  ·  " + ex.GetBaseException().Message); }
             return null;
-        }
-
-        // Sample only in the long quiet interval, never while following a bite.
-        private void ObserveEnergy(Bitmap frame, Rectangle window)
-        {
-            if (Totals == null || sampledCast == sequence.CastId ||
-                (sequence.Stage != Phase.Cooldown && sequence.Stage != Phase.MissionComplete)) return;
-            long left = sequence.ResumeAt - Elapsed;
-            if (left > 4400 || left < 2400) return;
-            sampledCast = sequence.CastId;
-            Totals.Observe(ReadEnergy(window,frame,null,2));
         }
 
         private void SessionKey(Rectangle window, int key)
@@ -112,7 +112,7 @@ namespace PointKey
             return Rectangle.Empty;
         }
 
-        private void ClickVerified(Rectangle window, Bitmap frame, Rectangle area, Func<Bitmap,Rectangle> verify)
+        private bool ClickVerified(Rectangle window, Bitmap frame, Rectangle area, Func<Bitmap,Rectangle> verify, bool duringFishing = false)
         {
             EnsureSession(window);
             Point point = new Point(window.Left+area.Left+area.Width/2, window.Top+area.Top+area.Height/2);
@@ -120,111 +120,17 @@ namespace PointKey
             if (issue != null) throw new InvalidOperationException("통합 검색 위치  ·  " + issue);
             PauseForUi(window,65);
             Rectangle now = Locate(window,frame,verify,350);
+            if (duringFishing && (Finished() || now.IsEmpty)) return false;
             if (!now.Contains(point.X-window.X,point.Y-window.Y) || !Desktop.At(point) ||
                 Desktop.PointProblem(target,point) != null)
                 throw new InvalidOperationException("클릭 직전에 통합 검색 위치가 바뀌었습니다.");
             EnsureSession(window);
+            if (duringFishing && Finished()) return false;
             Desktop.MouseButton(false);
             try { PauseForUi(window,50,true); }
             finally { Desktop.MouseButton(true); }
             PauseForUi(window,180);
-        }
-
-        private string crystalIssue;
-        private void CrystalWarning(string issue)
-        {
-            crystalIssue = issue;
-            Log("결정 집계 생략  ·  " + issue);
-        }
-
-        private int? SearchInventory(Rectangle window, Bitmap frame)
-        {
-            crystalIssue = null;
-            if (!koreanAvailable) { CrystalWarning("한국어 OCR 필요"); return null; }
-            if (stopKey == 'I' || stopKey == 13 || vk == 'I' || vk == 13)
-            {
-                CrystalWarning("I 또는 Enter 키 중복");
-                return null;
-            }
-            using (var reader = new CrystalReader())
-            {
-                Rectangle icon = Locate(window,frame,reader.FindIcon,0);
-                bool opened = icon.IsEmpty;
-                if (opened)
-                {
-                    SessionKey(window,'I');
-                    icon = Locate(window,frame,reader.FindIcon,2200);
-                }
-                if (icon.IsEmpty)
-                {
-                    CrystalWarning("인벤토리 돋보기 미확인");
-                    return null;
-                }
-
-                ClickVerified(window,frame,icon,reader.FindIcon);
-                Rectangle field = Locate(window,frame,reader.FindField,1100);
-                bool entered = field.IsEmpty;
-                if (entered) field = Locate(window,frame,reader.FindEnteredField,900);
-                if (field.IsEmpty)
-                {
-                    CrystalWarning("검색 입력란 미확인");
-                    // Only dismiss the panel opened by the verified click.
-                    SessionKey(window,27);
-                }
-                else
-                {
-                    if (entered) ClickVerified(window,frame,field,reader.FindEnteredField);
-                    else
-                    {
-                        ClickVerified(window,frame,field,reader.FindField);
-                        foreach (char c in "생명의 결정")
-                        {
-                            EnsureSession(window);
-                            Tap(Desktop.Unicode(c));
-                            PauseForUi(window,18);
-                        }
-                        PauseForUi(window,180);
-                    }
-                    // Keep a software-rendered cursor off the query glyphs.
-                    var clear = new Point(window.X + field.Right + field.Width/2,window.Y + field.Top + field.Height/2);
-                    EnsureSession(window);
-                    if (window.Contains(clear) && Desktop.PointProblem(target,clear) == null)
-                        Desktop.MoveProblem(clear);
-                    bool verified = WaitForQuery(window,frame,reader,field);
-                    int? result = null;
-                    if (verified)
-                    {
-                        SessionKey(window,13);
-                        PauseForUi(window,300);
-                        int? prior = null;
-                        var timer = Stopwatch.StartNew();
-                        do
-                        {
-                            SessionFrame(window,frame);
-                            if (!VisibleInGame(window,field)) break;
-                            int? count = reader.ReadCount(frame,field);
-                            if (count.HasValue && count == prior) { result = count; break; }
-                            prior = count;
-                            PauseForUi(window,120);
-                        } while (timer.ElapsedMilliseconds < 3000);
-                        if (!result.HasValue) CrystalWarning("귀속 제외 수량 미확인");
-                    }
-                    else CrystalWarning("검색어 미확인 · Enter 생략");
-                    SessionKey(window,27);
-                    // Some clients only remove keyboard focus on the first Esc.
-                    SessionFrame(window,frame);
-                    if (reader.HasSearch(frame,field) || !reader.FindField(frame).IsEmpty)
-                    {
-                        PauseForUi(window,180);
-                        SessionFrame(window,frame);
-                        if (reader.HasSearch(frame,field) || !reader.FindField(frame).IsEmpty) SessionKey(window,27);
-                    }
-                    CloseInventory(window,frame,reader,icon,opened);
-                    return result;
-                }
-                CloseInventory(window,frame,reader,icon,opened);
-                return null;
-            }
+            return true;
         }
 
         private bool WaitForQuery(Rectangle window, Bitmap frame, CrystalReader reader, Rectangle field)
@@ -239,27 +145,18 @@ namespace PointKey
             return false;
         }
 
-        private void CloseInventory(Rectangle window, Bitmap frame, CrystalReader reader, Rectangle icon, bool opened)
-        {
-            if (!opened) return;
-            Rectangle current = Locate(window,frame,reader.FindIcon,800);
-            if (current.IsEmpty || !Close(current.Location,icon.Location)) return;
-            SessionKey(window,'I');
-            PauseForUi(window,160);
-            if (!Locate(window,frame,reader.FindIcon,0).IsEmpty)
-                throw new InvalidOperationException("인벤토리가 닫히지 않았습니다. 창을 닫은 뒤 다시 시작해 주세요.");
-        }
-
         private void MeasureStart(Rectangle window, Bitmap frame)
         {
             startedMeasurement = true;
             state = "시작 기운 확인";
             Totals.Begin(ReadEnergy(window,frame));
-            Log("시작 기운  ·  " + SessionTotals.Number(Totals.EnergyStart));
+            Log("시작 기운  ·  " + SessionTotals.Number(Totals.EnergyStart)
+                + (energyDigits.IsEmpty ? "  ·  " + EnergyIssue : "  ·  " + AreaLabel(energyDigits))
+                + (energyBarWidth > 0 ? "  ·  기운 바 " + energyBarWidth + "px" : ""));
             if (report != null)
             {
                 if (!Totals.EnergyStart.HasValue)
-                    report.Set(Preflight.Energy,CheckState.Warning,koreanAvailable ? "기운 표시 확인 필요" : "한국어 OCR 필요");
+                    report.Set(Preflight.Energy,CheckState.Warning,EnergyIssue);
                 else if (Totals.EnergyStart == 0)
                     report.Set(Preflight.Energy,CheckState.Warning,replenish ? "0 · 자동 보충 켜짐" : "0 · 기운 보충 필요");
                 else report.Set(Preflight.Energy,CheckState.Pass,SessionTotals.Number(Totals.EnergyStart));
@@ -295,22 +192,29 @@ namespace PointKey
                     int settle = (int)Math.Min(7000,sequence.ResumeAt - Elapsed);
                     if (settle > 0)
                     {
-                        try { PauseForUi(window,settle); }
+                        try
+                        {
+                            var wait = Stopwatch.StartNew();
+                            while (wait.ElapsedMilliseconds < settle)
+                            {
+                                PauseForUi(window,(int)Math.Min(100,settle-wait.ElapsedMilliseconds));
+                                UpdateMeters(true);
+                            }
+                        }
                         catch (OperationCanceledException) { cancelled = true; }
                     }
                 }
+                StopMeters();
                 state = "종료 기운 확인";
                 Totals.End(ReadEnergy(window,frame,null,cancelled ? 2 : 4));
-                if (normal && !cancelled)
-                {
-                    state = "종료 결정 확인";
-                    Totals.CrystalsEnd = SearchInventory(window,frame);
-                }
+                state = "종료 결정 확인";
+                FinishInventory(window,frame,normal);
             }
             catch (OperationCanceledException) { cancelled = true; }
             catch (Exception e) { Log("종료 집계 중단  ·  " + e.GetBaseException().Message); }
             finally
             {
+                StopMeters();
                 Log(Totals.EnergyLine);
                 Log(Totals.CrystalLine);
             }
