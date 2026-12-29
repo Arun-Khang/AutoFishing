@@ -459,19 +459,33 @@ namespace PointKey
                 if (centerSignal) Log("느낌표와 결과 문구가 없으면 던진 뒤 20초에 다시 던지기");
                 OutcomeMonitor outcomes = null;
                 bool normal = false;
-                preparing = Totals != null;
+                preparing = Totals != null || report != null;
                 clock.Start();
                 try
                 {
-                    if (requireIcon) CheckStartingIcon(frame,initial);
+                    if (report != null) CheckPreparation(initial);
                     if (Finished()) return;
-                    if (Totals != null)
+                    if (requireIcon)
+                    {
+                        try { CheckStartingIcon(frame,initial); }
+                        catch (InvalidOperationException ex)
+                        {
+                            if (report != null) report.Set(Preflight.Icon,CheckState.Fail,ex.Message);
+                            throw;
+                        }
+                        if (Finished()) return;
+                        if (report != null) report.Set(Preflight.Icon,CheckState.Pass,"낚시 스킬 확인");
+                    }
+                    if (preparing)
                     {
                         clock.Reset();
-                        MeasureStart(initial,frame);
+                        if (Totals != null) MeasureStart(initial,frame);
+                        if (report != null) CompletePreparation(initial);
+                        if (checkOnly || Finished()) return;
                         preparing = false;
                         clock.Start();
                     }
+                    FishingStarted = true;
                     var monitor = replenish ? new NoticeMonitor() : null;
                     outcomes = koreanAvailable ? new OutcomeMonitor(centerSignal) : null;
                     Log(outcomes == null ? "한국어 OCR 없음  ·  결과 문구를 읽을 수 없습니다." :
@@ -586,7 +600,7 @@ namespace PointKey
                 {
                     clock.Stop();
                     LogScanSummary();
-                    if (Totals != null) MeasureEnd(frame,normal);
+                    if (Totals != null && (report == null || FishingStarted)) MeasureEnd(frame,normal);
                     if (outcomes != null)
                         Log(string.Format("결과 문구 검사 {0}회  ·  글자 후보가 있던 화면 {1}회  ·  최장 판독 대기 {2}ms",
                             outcomes.Checks,outcomes.WithLabels,outcomes.SlowestMs));

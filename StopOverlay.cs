@@ -39,6 +39,8 @@ namespace PointKey
         private Size size;
         private Point position;
         private float scale;
+        private Preflight report;
+        private const int ReportWidth = 490, ReportHeight = 342;
 
         public StopOverlay(IntPtr targetWindow, string stopKeyText)
         {
@@ -58,6 +60,14 @@ namespace PointKey
                 });
             RefreshPosition(null, EventArgs.Empty);
             timer.Start();
+        }
+
+        internal void SetPreflight(Preflight value)
+        {
+            if (disposed) return;
+            report = value;
+            scale = 0;
+            RefreshPosition(null,EventArgs.Empty);
         }
 
         protected override void WndProc(ref Message m)
@@ -88,19 +98,23 @@ namespace PointKey
             top.X += client.Right / 2;
             uint dpiX, dpiY;
             float s = GetDpiForMonitor(MonitorFromPoint(top, 2), 0, out dpiX, out dpiY) == 0 ? dpiX / 96f : 1f;
-            s = Math.Min(s, Math.Min((client.Right - 8) / 230f, client.Bottom / 65f));
+            bool summary = report != null;
+            s = Math.Min(s,summary
+                ? Math.Min((client.Right - 8) / (float)ReportWidth, (client.Bottom - 8) / (float)ReportHeight)
+                : Math.Min((client.Right - 8) / 230f, client.Bottom / 65f));
             bool render = s != scale;
-            if (render)
+            Point next;
+            using (Bitmap image = !render ? null : summary ? DrawReport(report,key,s) : Draw(key,s))
             {
-                using (Bitmap image = Draw(key, s))
+                if (render) size = image.Size;
+                next = new Point(top.X - size.Width/2,top.Y + (summary
+                    ? (client.Bottom-size.Height)/2 : (int)Math.Round(10*s)));
+                if (render)
                 {
-                    size = image.Size;
-                    Point dest = new Point(top.X - size.Width / 2, top.Y + (int)Math.Round(10*s));
-                    if (!Present(image, dest)) { Hide(); return; }
+                    if (!Present(image, next)) { Hide(); return; }
                     scale = s;
                 }
             }
-            Point next = new Point(top.X - size.Width / 2, top.Y + (int)Math.Round(10*s));
             if (visible && !render && next == position) return;
             if (GetForegroundWindow() != target) { Hide(); return; }
             // HWND_TOPMOST with SWP_NOACTIVATE | SWP_SHOWWINDOW.
@@ -146,6 +160,52 @@ namespace PointKey
             p.AddArc(x, y+h-d, d, d, 90, 90);
             p.CloseFigure();
             return p;
+        }
+
+        private static Bitmap DrawReport(Preflight data, string key, float s)
+        {
+            var image = new Bitmap((int)Math.Round(ReportWidth*s),(int)Math.Round(ReportHeight*s),PixelFormat.Format32bppPArgb);
+            using (var g = Graphics.FromImage(image))
+            using (var face = Rounded(2,2,ReportWidth-4,ReportHeight-4,17))
+            using (var panel = new SolidBrush(Color.FromArgb(249,14,33,56)))
+            using (var mint = new SolidBrush(Color.FromArgb(103,241,204)))
+            using (var muted = new SolidBrush(Color.FromArgb(190,207,227)))
+            using (var amber = new SolidBrush(Color.FromArgb(255,207,125)))
+            using (var coral = new SolidBrush(Color.FromArgb(255,160,140)))
+            using (var line = new Pen(Color.FromArgb(75,160,196,211)))
+            using (var title = new Font("Malgun Gothic",19,FontStyle.Bold,GraphicsUnit.Pixel))
+            using (var label = new Font("Malgun Gothic",14,FontStyle.Bold,GraphicsUnit.Pixel))
+            using (var detail = new Font("Malgun Gothic",14,GraphicsUnit.Pixel))
+            using (var text = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter,
+                FormatFlags = StringFormatFlags.NoWrap })
+            using (var right = new StringFormat(text) { Alignment = StringAlignment.Far })
+            {
+                g.ScaleTransform(s,s);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                g.FillPath(panel,face);
+                g.DrawPath(line,face);
+                g.DrawString("사전 점검",title,Brushes.White,new RectangleF(19,11,165,33),text);
+                g.DrawString(data.Warnings > 0 ? "주의 " + data.Warnings + "건" : "점검 완료",label,
+                    data.Warnings > 0 ? amber : mint,new RectangleF(205,11,265,33),right);
+                g.DrawLine(line,22,53,468,53);
+                for (int i=0; i<data.Labels.Length; ++i)
+                {
+                    var state = data.States[i];
+                    var color = state == CheckState.Pass ? mint : state == CheckState.Warning ? amber :
+                        state == CheckState.Fail ? coral : muted;
+                    int y = 59+28*i;
+                    g.DrawString(data.Labels[i],label,Brushes.White,new RectangleF(19,y,95,28),text);
+                    g.FillEllipse(color,122,y+11,6,6);
+                    g.DrawString(PreflightView.Status(state),label,color,new RectangleF(132,y,58,28),text);
+                    g.DrawString(data.Details[i] ?? "",detail,state == CheckState.Warning ? amber : muted,
+                        new RectangleF(194,y,276,28),text);
+                }
+                g.DrawLine(line,22,290,468,290);
+                g.DrawString("잠시 후 자동 시작",label,mint,new RectangleF(19,293,195,40),text);
+                g.DrawString("중단하려면 " + key + " 입력",label,Brushes.White,new RectangleF(221,293,249,40),right);
+            }
+            return image;
         }
 
         private static Bitmap Draw(string key, float s)

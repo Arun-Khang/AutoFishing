@@ -19,7 +19,7 @@ using WF = System.Windows.Forms;
 
 [assembly: AssemblyTitle("당신이 잠든 사이에")]
 [assembly: AssemblyProduct("당신이 잠든 사이에")]
-[assembly: AssemblyVersion("1.15.0.0")]
+[assembly: AssemblyVersion("1.16.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace PointKey
@@ -63,7 +63,7 @@ namespace PointKey
         private D.Size markSize;
         private readonly Queue<string> history = new Queue<string>();
         private readonly DispatcherTimer ticker = new DispatcherTimer();
-        private const string Title = "당신이 잠든 사이에  ·  1.15";
+        private const string Title = "당신이 잠든 사이에  ·  1.16";
 
         public Controller()
         {
@@ -114,6 +114,7 @@ namespace PointKey
                 UpdateLimitHint();
             };
             UI<Button>("DefaultMark").Click += delegate { BuiltIn(); Update(); };
+            UI<Button>("Preflight").Click += async delegate { await Act("preflight"); };
             UI<Button>("History").Click += delegate { ShowHistory(); };
             UI<Button>("Crop").Click += async delegate { await Act("crop"); };
             UI<Button>("LoadImage").Click += delegate { Import(); };
@@ -235,6 +236,7 @@ namespace PointKey
             UI<Button>("Elevate").Visibility = higherTarget ? Visibility.Visible : Visibility.Collapsed;
             UI<Button>("Run").IsEnabled = ready;
             UI<Button>("Clear").IsEnabled = points.Count > 0;
+            UI<Button>("Preflight").IsEnabled = target != null;
             UI<Button>("CheckRecovery").IsEnabled = UI<Button>("Test").IsEnabled = UI<Button>("Crop").IsEnabled = UI<Button>("Pick").IsEnabled = target != null;
             UI<Button>("Pick").Content = points.Count > 0 ? "위치 수정" : "위치 지정";
             UI<TextBlock>("StateLabel").Text = ready ? "시작 가능" : "설정 대기";
@@ -252,7 +254,7 @@ namespace PointKey
                 return;
             }
             Message(target == null ? "대상 창을 선택해 주세요." : !ready ? "위치 지정 버튼을 눌러 3~5곳을 선택해 주세요." :
-                Linked ? "낚시 아이콘을 확인한 뒤 " + Label(manualKey) + " 키로 시작합니다." : "직접 지정한 " + Label(manualKey) + " 키를 사용합니다.", false);
+                Linked ? "사전 점검 후 " + Label(manualKey) + " 키로 낚시를 시작합니다." : "직접 지정한 " + Label(manualKey) + " 키를 사용합니다.", false);
         }
 
         private void UpdateMap()
@@ -459,7 +461,8 @@ namespace PointKey
         {
             if (busy || target == null) return;
             bool run = action == "run";
-            if (run && Desktop.NeedsElevation(target)) { higherTarget = true; Update(); return; }
+            bool only = action == "preflight";
+            var report = (only || run) ? new Preflight() : null;
             bool timed = UI<RadioButton>("ByTime").IsChecked == true;
             int n = 0;
             if (run && (!int.TryParse(limit.Text,NumberStyles.None,CultureInfo.InvariantCulture,out n) || n < 1 ||
@@ -470,79 +473,112 @@ namespace PointKey
             }
             int threshold = 80 + accuracy.SelectedIndex*5;
             int stopVk = KeyInterop.VirtualKeyFromKey(stopKey);
-            if (run && manualKey == stopKey)
-            {
-                Message("중단 키와 입력 키를 다르게 지정해 주세요.",true);
-                return;
-            }
-            if (run && stopVk == 0) { Message("다른 중단 키를 지정해 주세요.",true); return; }
             StopOverlay overlay = null;
             Engine completed = null;
             string runError = null;
             System.Threading.Mutex session = null;
+            bool ocr = canReadKorean;
             busy = true; abort = false;
             try
             {
-                if (run)
+                if (report != null)
                 {
-                    if (points.Count < 3 || points.Count > 5) throw new InvalidOperationException("3~5곳을 지정해 주세요.");
+                    if (!Desktop.IsElevated())
+                        report.Fail(Preflight.Admin,"관리자 권한으로 다시 실행하세요.");
+                    report.Set(Preflight.Admin,CheckState.Pass,"관리자로 실행 중");
+                    if (points.Count < 3 || points.Count > 5)
+                        report.Fail(Preflight.Points,"위치 지정에서 3~5곳을 선택하세요.");
+                    if (manualKey == stopKey || stopVk == 0)
+                        report.Fail(Preflight.Stop,"낚시 키와 다른 중단 키를 지정하세요.");
+                    if (markSize.Width > client.Width || markSize.Height > client.Height)
+                        report.Fail(Preflight.Window,"인식 이미지가 대상 창보다 큽니다.");
                     bool first;
                     session = new System.Threading.Mutex(false,@"Local\NightFishing_Run_" + target.Handle.ToInt64(),out first);
-                    if (!first) throw new InvalidOperationException("다른 실행 창에서 이미 이 대상에 입력하고 있습니다. 먼저 중단해 주세요.");
-                    if (markSize.Width > client.Width || markSize.Height > client.Height)
-                        throw new InvalidOperationException("인식 이미지가 대상 창보다 큽니다. 작은 이미지를 선택해 주세요.");
-                    // The initial F8 press must have ended before the stop key is armed.
+                    if (!first) report.Fail(Preflight.Window,"다른 실행 창에서 이 대상에 입력하고 있습니다.");
                     for (int i=0; i<150 && (Desktop.Down(0x77) || Desktop.Down(stopVk)) && !abort; ++i)
                         await Task.Delay(20);
                     if (abort) return;
                     if (Desktop.Down(0x77) || Desktop.Down(stopVk))
-                        throw new InvalidOperationException("시작 키와 중단 키를 놓은 뒤 다시 시도해 주세요.");
+                        report.Fail(Preflight.Stop,"시작 키와 중단 키를 놓은 뒤 다시 시도하세요.");
                     hotkey = Desktop.RegisterHotKey(handle,StopId,0x4000,(uint)stopVk);
-                    if (!hotkey) throw new InvalidOperationException(Label(stopKey) + " 키를 Windows에 등록할 수 없습니다. 다른 중단 키를 지정해 주세요.");
+                    if (!hotkey) report.Fail(Preflight.Stop,Label(stopKey) + " 등록 실패 · 다른 중단 키를 선택하세요.");
+                    report.Set(Preflight.Stop,CheckState.Pass,Label(stopKey) + " 등록 완료");
+                    Message("사전 점검 중",false);
                 }
                 UI<TextBlock>("Hint").Text = Hint;
                 UI<TextBlock>("Hint").ToolTip = null;
-                await FocusTarget(run);
+                await FocusTarget(report != null);
                 if (abort) { Message("시작 전에 정지했습니다.",false); return; }
                 if (action == "recovery") { await InspectRecovery(); return; }
                 if (action == "test") { await Test(threshold); return; }
-                if (!run) { Pick(action == "crop"); return; }
-                bool gameMark = matcher is Exclamation && CenterSignal;
-                var engine = new Engine(target,client,points.ToArray(),KeyInterop.VirtualKeyFromKey(manualKey),
-                    timed ? 0 : n, timed ? n*1000L : 0, matcher,threshold,Linked,stopVk,AutoRefill,
-                    canReadKorean,markSize,gameMark ? 2000 : 800,CenterSignal,trackSession: CenterSignal);
-                running = engine;
+                if (report == null) { Pick(action == "crop"); return; }
+
                 overlay = new StopOverlay(target.Handle,Label(stopKey));
                 overlay.Show();
+                ocr = canReadKorean && await Task.Run(delegate {
+                    try
+                    {
+                        // Check that the OCR engine can actually process a bitmap on this worker.
+                        return new KoreanOcr().Recognize(new byte[96*36],96,36) != null;
+                    }
+                    catch (Exception) { return false; }
+                });
+                if (abort) { Message("사전 점검을 중단했습니다.",false); return; }
+                bool gameMark = matcher is Exclamation && CenterSignal;
+                var engine = new Engine(target,client,points.ToArray(),KeyInterop.VirtualKeyFromKey(manualKey),
+                    timed ? 0 : n, timed ? n*1000L : 0, matcher,threshold,Linked,stopVk,AutoRefill && ocr,
+                    ocr,markSize,gameMark ? 2000 : 800,CenterSignal,trackSession: CenterSignal);
+                running = engine;
+                engine.ConfigurePreflight(report,only,delegate(Preflight result) {
+                    Main.Dispatcher.Invoke(new Action(delegate { overlay.SetPreflight(result); }));
+                },3000);
                 ticker.Start();
                 await Task.Run((Action)engine.Run);
-                Message(engine.Cancelled ? "사용자가 정지했습니다." : timed ? "설정한 시간이 지났습니다." : "설정한 횟수를 완료했습니다.",false);
+                Message(engine.Cancelled ? "사용자가 정지했습니다." : only ? "사전 점검을 마쳤습니다." :
+                    timed ? "설정한 시간이 지났습니다." : "설정한 횟수를 완료했습니다.",false);
             }
-            catch (Exception e) { runError = e.GetBaseException().Message; Message(runError,true); }
+            catch (Exception e)
+            {
+                runError = e.GetBaseException().Message;
+                if (report != null && !report.Blocked && (running == null || !running.FishingStarted))
+                    report.Set(Preflight.Window,CheckState.Fail,runError);
+                Message(runError,true);
+            }
             finally
             {
                 if (session != null) session.Dispose();
                 if (overlay != null) overlay.Dispose();
                 ticker.Stop();
                 if (hotkey) { Desktop.UnregisterHotKey(handle,StopId); hotkey=false; }
+                if (report != null)
+                {
+                    foreach (var row in report.Lines()) history.Enqueue(DateTime.Now.ToString("HH:mm:ss.fff") + "    " + row);
+                    UI<TextBlock>("Hint").Text = report.Blocked ? "시작하지 않았습니다. 점검 결과를 확인해 주세요." :
+                        "사전 점검  ·  주의 " + report.Warnings + "건  ·  세부 내용은 입력 기록에서 확인하세요.";
+                }
                 if (running != null)
                 {
-                    string key = Label(KeyInterop.KeyFromVirtualKey(running.Key));
-                    UI<TextBlock>("Hint").Text = string.Format("완료 {0}회  ·  실패 {5}회  ·  보충 {4}회  ·  {3} 키 {1}번  ·  {2:0.0}초",running.Cycles,running.Total,running.Elapsed/1000.0,key,running.Refills,running.Failures);
-                    RememberSamples(running);
-                    foreach (string entry in running.History) history.Enqueue(entry);
-                    history.Enqueue(DateTime.Now.ToString("HH:mm:ss.fff") + "    실행 종료  ·  " + UI<TextBlock>("Hint").Text);
-                    while (history.Count > 300) history.Dequeue();
                     completed = running;
+                    foreach (string entry in running.History) history.Enqueue(entry);
+                    if (running.FishingStarted)
+                    {
+                        string key = Label(KeyInterop.KeyFromVirtualKey(running.Key));
+                        UI<TextBlock>("Hint").Text = string.Format("완료 {0}회  ·  실패 {5}회  ·  보충 {4}회  ·  {3} 키 {1}번  ·  {2:0.0}초",running.Cycles,running.Total,running.Elapsed/1000.0,key,running.Refills,running.Failures);
+                        RememberSamples(running);
+                        history.Enqueue(DateTime.Now.ToString("HH:mm:ss.fff") + "    실행 종료  ·  " + UI<TextBlock>("Hint").Text);
+                    }
                     running=null;
                 }
+                while (history.Count > 300) history.Dequeue();
                 Main.Title=Title;
                 if (!Main.IsVisible) Main.Show();
                 if (Main.WindowState == WindowState.Minimized) Main.WindowState = WindowState.Normal;
                 Main.Activate();
                 busy=false;
             }
-            if (completed != null && completed.Totals != null && completed.HasMeasurements)
+            if (report != null && (completed == null || !completed.FishingStarted))
+                PreflightView.Show(Main,report,runError,abort || (completed != null && completed.Cancelled));
+            else if (completed != null && completed.Totals != null && completed.HasMeasurements)
                 RunSummary.Show(Main,completed.Totals,completed.Cycles,completed.Failures,completed.Refills,
                     completed.Elapsed,completed.Cancelled,runError);
         }
@@ -550,10 +586,10 @@ namespace PointKey
         private void Guide()
         {
             MessageBox.Show(Main,
-                "1. 실행 시 Windows 관리자 권한을 승인하세요. 대상 창을 선택한 뒤 ‘위치 지정’을 누릅니다. 화면에서 3~5곳을 클릭한 뒤 Enter로 저장하세요. 우클릭은 되돌리기, Tab은 도구 이동, Esc는 취소입니다.\n\n" +
+                "1. 관리자 권한을 승인하고 대상 창을 선택하세요. ‘위치 지정’에서 3~5곳을 클릭한 뒤 Enter로 저장합니다. ‘사전 점검’은 필요하면 B와 I, 통합 검색을 사용하지만 낚시나 물약 사용은 하지 않습니다.\n\n" +
                 "2. ‘아이콘 + 지정 키’가 기본입니다. 키 버튼을 눌러 낚시 키(기본 A)를 바꾸세요. 처음에 낚시 아이콘이 없으면 B를 한 번 누르고 3초 후 한 번만 다시 찾습니다. 아이콘이 확인되면 지정 키로 시작하고, 없으면 설정 창으로 돌아옵니다. ‘직접 지정’은 아이콘 확인을 생략합니다.\n\n" +
                 "3. 로스트아크에서는 어느 위치에 던져도 게임 창 중앙의 민트색 사각형 안에서만 느낌표를 찾습니다. 다른 프로그램은 던진 위치를 기준으로 합니다. ‘인식 테스트’는 키 입력 없이 같은 범위를 검사합니다.\n\n" +
-                "4. 시작 버튼 또는 이 창에서 F8을 누르세요. 가려진 첫 위치는 다른 위치로 바꿉니다. 다시 누를 때는 원래 위치만 사용합니다. 기본 금색 느낌표는 물빛에 따라 색 차이를 보정합니다. 로스트아크에서는 던진 뒤 1.5초부터 새 표시를 확인하고 2초가 지난 뒤에만 반응합니다. 같은 곳에서 0.06초 이상 간격으로 확인하며 반응 시한은 1.5초입니다. 정상 입력 후 7초를 기다립니다.\n\n" +
+                "4. 시작 버튼이나 F8을 누르면 사전 점검 결과가 3초간 표시됩니다. 주의 항목이 있어도 자동으로 시작하며 필수 항목 오류 시 멈춥니다. 다시 누를 때는 원래 위치만 사용합니다. 기본 금색 느낌표는 물빛에 따라 색 차이를 보정합니다. 로스트아크에서는 던진 뒤 1.5초부터 새 표시를 확인하고 2초가 지난 뒤에만 반응합니다. 같은 곳에서 0.06초 이상 간격으로 확인하며 반응 시한은 1.5초입니다. 정상 입력 후 7초를 기다립니다.\n\n" +
                 "5. 한국어 OCR로 게임 창 전체에서 결과를 읽습니다. 로스트아크에서는 느낌표 대기 중 새로 뜬 ‘길드 미션 달성’만 1회로 셉니다. 추가 입력 없이 7초 후 다음 위치로 이동합니다. 일반 낚시 후의 같은 문구는 중복으로 세지 않습니다. 실패 시 3초 후, 던진 뒤 아무 결과도 확인하지 못하면 20초에 다시 던집니다. 실패와 결과 미확인은 완료 횟수에서 제외합니다. 시간 종료와 중단 키가 우선합니다.\n\n" +
                 "6. 자동 보충을 켜면 ‘생명의 기운이 부족합니다.’ 알림을 Windows 한국어 OCR로 읽습니다. 중급 생명의 기운 회복물약에 한해 수량을 최대로 설정하고 사용합니다. 보충 결과가 불분명하면 추가로 사용하지 않고 멈춥니다. ‘보충 확인’은 화면만 검사합니다.\n\n" +
                 "7. 로스트아크에서는 인벤토리와 통합 검색을 닫고 시작하세요. 시작과 정상 종료 때 I로 인벤토리를 열어 ‘생명의 결정’을 검색합니다. 결과 창은 귀속을 뺀 보유량 차이와 회복을 반영한 기운 소모량을 표시합니다. 직접 중단하면 인벤토리를 다시 열지 않습니다.\n\n" +

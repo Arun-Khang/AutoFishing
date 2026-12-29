@@ -130,12 +130,20 @@ namespace PointKey
             PauseForUi(window,180);
         }
 
+        private string crystalIssue;
+        private void CrystalWarning(string issue)
+        {
+            crystalIssue = issue;
+            Log("결정 집계 생략  ·  " + issue);
+        }
+
         private int? SearchInventory(Rectangle window, Bitmap frame)
         {
-            if (!koreanAvailable) { Log("결정 집계 생략  ·  Windows 한국어 OCR을 확인하세요."); return null; }
+            crystalIssue = null;
+            if (!koreanAvailable) { CrystalWarning("한국어 OCR 필요"); return null; }
             if (stopKey == 'I' || stopKey == 13 || vk == 'I' || vk == 13)
             {
-                Log("결정 집계 생략  ·  I 또는 Enter가 낚시 키나 중단 키와 겹칩니다.");
+                CrystalWarning("I 또는 Enter 키 중복");
                 return null;
             }
             using (var reader = new CrystalReader())
@@ -149,7 +157,7 @@ namespace PointKey
                 }
                 if (icon.IsEmpty)
                 {
-                    Log("결정 집계 생략  ·  인벤토리의 통합 검색 버튼을 찾지 못했습니다.");
+                    CrystalWarning("인벤토리 돋보기 미확인");
                     return null;
                 }
 
@@ -159,7 +167,7 @@ namespace PointKey
                 if (entered) field = Locate(window,frame,reader.FindEnteredField,900);
                 if (field.IsEmpty)
                 {
-                    Log("결정 집계 생략  ·  ‘아이템 이름 검색’을 확인하지 못했습니다.");
+                    CrystalWarning("검색 입력란 미확인");
                     // Only dismiss the panel opened by the verified click.
                     SessionKey(window,27);
                 }
@@ -199,9 +207,9 @@ namespace PointKey
                             prior = count;
                             PauseForUi(window,120);
                         } while (timer.ElapsedMilliseconds < 3000);
-                        if (!result.HasValue) Log("귀속이 아닌 ‘생명의 결정’의 수량을 두 번 확인하지 못했습니다.");
+                        if (!result.HasValue) CrystalWarning("귀속 제외 수량 미확인");
                     }
-                    else Log("검색어가 확인되지 않아 Enter 입력을 생략했습니다.");
+                    else CrystalWarning("검색어 미확인 · Enter 생략");
                     SessionKey(window,27);
                     // Some clients only remove keyboard focus on the first Esc.
                     SessionFrame(window,frame);
@@ -248,8 +256,27 @@ namespace PointKey
             state = "시작 기운 확인";
             Totals.Begin(ReadEnergy(window,frame));
             Log("시작 기운  ·  " + SessionTotals.Number(Totals.EnergyStart));
+            if (report != null)
+            {
+                if (!Totals.EnergyStart.HasValue)
+                    report.Set(Preflight.Energy,CheckState.Warning,koreanAvailable ? "기운 표시 확인 필요" : "한국어 OCR 필요");
+                else if (Totals.EnergyStart == 0)
+                    report.Set(Preflight.Energy,CheckState.Warning,replenish ? "0 · 자동 보충 켜짐" : "0 · 기운 보충 필요");
+                else report.Set(Preflight.Energy,CheckState.Pass,SessionTotals.Number(Totals.EnergyStart));
+            }
             state = "시작 결정 확인";
-            Totals.CrystalsStart = SearchInventory(window,frame);
+            try { Totals.CrystalsStart = SearchInventory(window,frame); }
+            catch (InvalidOperationException ex)
+            {
+                if (report != null) report.Set(Preflight.Crystals,CheckState.Fail,ex.Message);
+                throw;
+            }
+            if (report != null)
+            {
+                if (!Totals.CrystalsStart.HasValue)
+                    report.Set(Preflight.Crystals,CheckState.Warning,crystalIssue ?? "수량 확인 불가");
+                else report.Set(Preflight.Crystals,CheckState.Pass,SessionTotals.Number(Totals.CrystalsStart) + "개 · 귀속 제외");
+            }
             Log("시작 생명의 결정 (귀속 제외)  ·  " + SessionTotals.Number(Totals.CrystalsStart));
             EnsureSession(window);
         }
