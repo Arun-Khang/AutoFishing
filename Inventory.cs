@@ -15,6 +15,105 @@ namespace PointKey
         private int refreshedCast = -1, triedRefresh = -1;
         private string crystalIssue;
 
+        // Enter and the refresh button may leave the game's input caret active.
+        // Only a search action can arm a click. Never click to reel in a fish.
+        internal bool ClickCastAfterSearch { get; set; }
+        private bool clickBeforeCast;
+
+        private void ReleaseFocus(Rectangle window, Bitmap frame, CrystalReader reader,
+                                  Rectangle field, bool entered, bool beforeBar = false)
+        {
+            if (checkOnly && !beforeBar) return;
+            if (!beforeBar && ClickCastAfterSearch)
+            {
+                clickBeforeCast = true;
+                Log("통합 검색 유지  ·  다음 투척 지점에서 한 번 클릭 예정");
+                return;
+            }
+            Func<Bitmap,Rectangle> targetArea = delegate(Bitmap image)
+            {
+                if (entered)
+                {
+                    if (!reader.HasSearch(image,field)) return Rectangle.Empty;
+                }
+                else
+                {
+                    var input = reader.InputField(image);
+                    if (input.IsEmpty || !Close(input.Location,field.Location)) return Rectangle.Empty;
+                }
+                return reader.FocusReleaseArea(image,field);
+            };
+            var area = Locate(window,frame,targetArea,450);
+            if (area.IsEmpty || !VisibleInGame(window,field))
+                throw new InvalidOperationException("통합 검색 위쪽 안내 문구를 확인하지 못했습니다. 가림 상태를 확인하거나 ‘검색 후 투척 지점 클릭’을 켜 주세요.");
+            if (!ClickVerified(window,frame,area,targetArea,!preparing))
+            {
+                if (Finished()) return;
+                throw new InvalidOperationException("검색창 위치가 달라져 스킬 입력을 중단했습니다.");
+            }
+            if (Locate(window,frame,targetArea,350).IsEmpty)
+                throw new InvalidOperationException("클릭 후 검색창 상태를 확인하지 못해 스킬 입력을 중단했습니다.");
+            Log("통합 검색 유지  ·  안내 문구 클릭  ·  " + (beforeBar ? "B 키 준비" : "낚시 키 준비"));
+        }
+
+        // The B shortcut runs before MeasureStart. Protect an already-open
+        // search here too, without closing it or replacing unrelated text.
+        private void PrepareBarSwitch(Rectangle window, Bitmap frame)
+        {
+            if (Totals == null) return;
+            using (var reader = new CrystalReader())
+            {
+                SessionFrame(window,frame);
+                if (!reader.SearchOpen(frame)) return;
+                if (!koreanAvailable)
+                    throw new InvalidOperationException("통합 검색을 닫은 뒤 다시 시작하세요. B 키를 보내지 않았습니다.");
+                bool entered;
+                Rectangle field = ExistingSearch(window,frame,reader,out entered);
+                if (!field.IsEmpty) ReleaseFocus(window,frame,reader,field,entered,true);
+            }
+        }
+
+        // If another search is visible or the selected term changed, never
+        // continue sending skills into an unverified input field.
+        private void CheckSkillTarget(Rectangle window, Bitmap frame, Point point, bool response)
+        {
+            if (Totals == null) return;
+            using (var reader = new CrystalReader())
+            {
+                SessionFrame(window,frame);
+                if (crystalField.IsEmpty)
+                {
+                    if (reader.SearchOpen(frame))
+                        throw new InvalidOperationException("통합 검색이 열려 있어 낚시 키를 보내지 않았습니다. 검색창을 닫고 다시 시작하세요.");
+                    return;
+                }
+                if (!VisibleInGame(window,crystalField) || !reader.HasSearch(frame,crystalField))
+                {
+                    if (reader.SearchOpen(frame) || clickBeforeCast)
+                        throw new InvalidOperationException("검색어 또는 검색창 위치가 달라져 낚시 입력을 중단했습니다.");
+                    return;
+                }
+                if (!clickBeforeCast) return;
+                if (response) throw new InvalidOperationException("검색 입력 상태가 바뀌어 추가 키 입력을 중단했습니다.");
+                EnsureSession(window);
+                if (Finished()) return;
+                var local = new Point(point.X-window.X,point.Y-window.Y);
+                if (!window.Contains(point) || Panel.Contains(local) || !Desktop.At(point) ||
+                    Desktop.PointProblem(target,point)!=null)
+                    throw new InvalidOperationException("투척 지점을 확인하지 못해 클릭을 중단했습니다.");
+                Desktop.MouseButton(false);
+                try { PauseForUi(window,50,true); }
+                finally { Desktop.MouseButton(true); }
+                clickBeforeCast = false;
+                Log("통합 검색 유지  ·  낚시 키 입력 전 투척 지점 한 번 클릭");
+                PauseForUi(window,180);
+                if (Finished()) return;
+                SessionFrame(window,frame);
+                if (!Desktop.At(point) || Desktop.PointProblem(target,point)!=null || !reader.HasSearch(frame,crystalField))
+                    throw new InvalidOperationException("투척 지점 클릭 후 커서나 검색창 상태가 바뀌어 중단했습니다.");
+            }
+        }
+
         private void CrystalWarning(string issue)
         {
             crystalIssue = issue;
@@ -186,6 +285,8 @@ namespace PointKey
                         throw;
                     }
                 }
+                if (!checkOnly && (result.HasValue || !ownSearch))
+                    ReleaseFocus(window,frame,reader,field,true);
                 if (checkOnly || !result.HasValue) RestoreInventory(window,frame,reader);
                 else
                 {
@@ -218,6 +319,7 @@ namespace PointKey
                 refreshedCast = sequence.CastId;
                 Log("보상 반영 확인  ·  통합 검색 한 번 새로 고침");
                 if (final) PauseForUi(window,320);
+                else if (!Finished()) ReleaseFocus(window,frame,reader,crystalField,true);
             }
         }
 

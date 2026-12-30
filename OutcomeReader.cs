@@ -64,7 +64,7 @@ namespace PointKey
             return ink == MixedInk ? Bright(c) : Ink(c) == ink;
         }
 
-        internal FishingOutcome Find(Bitmap frame, out Rectangle hit)
+        internal FishingOutcome Find(Bitmap frame, out Rectangle hit, Rectangle searchPanel = default(Rectangle))
         {
             if (frame == null) throw new ArgumentNullException("frame");
             hit = Rectangle.Empty;
@@ -76,6 +76,11 @@ namespace PointKey
             {
                 MissionLinePresent = false;
                 var labels = Candidates(bits, w, h);
+                // Static inventory lettering must not consume the short
+                // result-check budget immediately before the second key.
+                if (!searchPanel.IsEmpty)
+                    labels.RemoveAll(a => searchPanel.Contains(a.Bounds.X+a.Bounds.Width/2,
+                        a.Bounds.Y+a.Bounds.Height/2));
                 labels.Sort((a, b) => a.Priority.CompareTo(b.Priority));
                 LabelCount = labels.Count;
                 // Keep the most likely notices on every frame. Rotate the

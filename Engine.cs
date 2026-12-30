@@ -172,6 +172,9 @@ namespace PointKey
             if (Desktop.Down(barKey))
                 throw new InvalidOperationException("B 키가 이미 눌려 있습니다. 키를 놓은 후 다시 시작해 주세요.");
             if (Finished()) return;
+            PrepareBarSwitch(initial,frame);
+            if (Finished()) return;
+            VerifyPosition(initial);
             Tap(toggle);
             TimeSpan retryAt = clock.Elapsed + TimeSpan.FromSeconds(3);
             state = "B 입력 · 3초 후 아이콘 재확인";
@@ -199,7 +202,7 @@ namespace PointKey
         // Share one retry budget across the entire opening move. At the end of
         // a shuffled round, avoid testing a skipped point twice, and try the
         // last successful point only if every other point is unavailable.
-        private int OpenAtNextPoint(int previous)
+        private int OpenAtNextPoint(int previous, Bitmap frame)
         {
             long deadline = Elapsed + 450;
             int remaining = (1 << points.Length) - 1;
@@ -211,7 +214,7 @@ namespace PointKey
                 int bit = 1 << index;
                 if ((remaining & bit) == 0 || (index == previous && remaining != last)) continue;
                 remaining &= ~bit;
-                problem = TryPress(index, false, deadline);
+                problem = TryPress(index, false, deadline,frame);
                 if (problem == null) return index;
             }
             if (Finished()) return previous;
@@ -288,7 +291,7 @@ namespace PointKey
 
         // Return a point-specific reason only when a different location could
         // help. Loss of focus, user input or cursor interference always stops.
-        private string TryPress(int index, bool response, long deadline)
+        private string TryPress(int index, bool response, long deadline, Bitmap frame)
         {
             Point relative = points[index];
             Rectangle b = Check();
@@ -321,6 +324,11 @@ namespace PointKey
                 Thread.Sleep(24);
             }
             if (Finished()) return null;
+            // Use the normal confirmation interval for the input guard.
+            // Always re-check the bite after any inventory verification.
+            CheckSkillTarget(b,frame,p,response);
+            if (Finished()) return null;
+            VerifyPosition(b);
             Rectangle hit = Rectangle.Empty;
             byte[] proof = null;
             if (response)
@@ -501,6 +509,8 @@ namespace PointKey
                     {
                         Rectangle b = Check();
                         UpdateMeters();
+                        if (outcomes != null && sampler != null)
+                            outcomes.SearchPanel = sampler.CrystalsStale ? Rectangle.Empty : Panel;
                         if (DetectedOutcome(outcomes,b)) { nextScan = 0; continue; }
                         if (sequence.CheckingLastResult)
                         {
@@ -515,7 +525,7 @@ namespace PointKey
                         }
                         if (sequence.Stage == Phase.Retrying)
                         {
-                            if (sequence.CanStart(Elapsed)) last = OpenAtNextPoint(last);
+                            if (sequence.CanStart(Elapsed)) last = OpenAtNextPoint(last,frame);
                             else
                             {
                                 if (outcomes != null) outcomes.Sample(b,sequence.CastId,Elapsed);
@@ -560,7 +570,7 @@ namespace PointKey
                         if (monitor != null && monitor.InitialPending) { Thread.Sleep(12); continue; }
                         if (sequence.CanStart(Elapsed))
                         {
-                            last = OpenAtNextPoint(last);
+                            last = OpenAtNextPoint(last,frame);
                             continue;
                         }
                         bool waiting = last >= 0 && sequence.Stage == Phase.Waiting;
@@ -577,7 +587,7 @@ namespace PointKey
                             if (sequence.Observe(hit, sampledAt))
                             {
                                 if (!ClearToRespond(outcomes,b)) continue;
-                                string problem = TryPress(last, true, Elapsed + 450);
+                                string problem = TryPress(last, true, Elapsed + 450,frame);
                                 if (problem != null && !Finished())
                                     throw new InvalidOperationException("같은 위치에서 다시 입력할 수 없습니다. " + problem);
                                 continue;

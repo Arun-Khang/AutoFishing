@@ -18,6 +18,7 @@ namespace PointKey
         private int lastMissionCast = -1;
         private long clearSince = -1, due, sampledAt;
         public long CheckedThrough { get; private set; }
+        public Rectangle SearchPanel { get; set; }
         public int Checks { get; private set; }
         public int WithLabels { get; private set; }
         public long SlowestMs { get; private set; }
@@ -113,8 +114,9 @@ namespace PointKey
                 cast = currentCast;
                 sampledAt = now;
                 due = now + 140;
+                var searchPanel = SearchPanel;
                 pending = Task.Run(delegate {
-                    using (image) return reader.Find(image,out sampleHit);
+                    using (image) return reader.Find(image,out sampleHit,searchPanel);
                 });
             }
             catch { image.Dispose(); throw; }

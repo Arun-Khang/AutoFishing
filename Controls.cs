@@ -35,6 +35,7 @@ namespace PointKey
                 UI<Image>("Logo").Source = image;
             }
             bool enabled = true;
+            var castClick = UI<CheckBox>("CastClick");
             try
             {
                 if (File.Exists(OptionsFile))
@@ -43,9 +44,11 @@ namespace PointKey
                     Key key;
                     if (options.Length >= 1 && Enum.TryParse(options[0],out key) && Allowed(key,true)) stopKey = key;
                     if (options.Length >= 2) enabled = options[1] != "off";
+                    castClick.IsChecked = options.Length >= 3 && options[2] == "cast";
                 }
             }
             catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException)) throw; }
+            castClick.Click += delegate { SaveOptions(); };
             canReadKorean = KoreanOcr.Available;
             if (!canReadKorean)
             {
@@ -81,7 +84,8 @@ namespace PointKey
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(OptionsFile));
-                File.WriteAllLines(OptionsFile,new[]{stopKey.ToString(),AutoRefill ? "on" : "off"});
+                File.WriteAllLines(OptionsFile,new[]{stopKey.ToString(),AutoRefill ? "on" : "off",
+                    UI<CheckBox>("CastClick").IsChecked == true ? "cast" : "notice"});
             }
             catch (Exception e)
             {

@@ -147,7 +147,7 @@ namespace PointKey
 
         // A long uninterrupted horizontal strip of the input background
         // localizes the field cheaply before the Korean OCR calls.
-        private unsafe List<Rectangle> Fields(Bitmap frame, bool entered)
+        private unsafe List<Rectangle> Fields(Bitmap frame, bool entered, bool allowBlank = false)
         {
             var found = new List<Rectangle>();
             using (var view = new View(frame))
@@ -184,10 +184,12 @@ namespace PointKey
                         int c = view.Data[j*view.Pitch+x];
                         if ((c >> 16 & 255) > 100 && Math.Abs((c >> 16 & 255)-(c & 255))<20) ++ink;
                     }
-                    if (ink*60 < field.Width*field.Height) continue;
+                    // A focused box can hide the hint and have no text at all.
+                    // For the key guard require its magnifier, not the text.
+                    if (!allowBlank && ink*60 < field.Width*field.Height) continue;
                     if (found.Exists(delegate(Rectangle r) { return r.Contains(field.X+field.Width/2,field.Y+field.Height/2); })) continue;
                     found.Add(field);
-                    if (found.Count > 16) return new List<Rectangle>();
+                    if (!allowBlank && found.Count > 16) return new List<Rectangle>();
                 }
             }
             return found;
@@ -318,9 +320,36 @@ namespace PointKey
         // An unrelated query may already be on screen. Never overwrite it.
         internal bool SearchOpen(Bitmap frame)
         {
-            foreach (Rectangle field in Fields(frame,true))
+            foreach (Rectangle field in Fields(frame,true,true))
                 if (HasButton(frame,field)) return true;
             return false;
+        }
+
+        // The non-editable help sentence between the title bar and the input.
+        // Require the wide magnifier and text on a dark strip at the same
+        // scale. Never target the title, close button, field, or item rows.
+        internal unsafe Rectangle FocusReleaseArea(Bitmap frame, Rectangle field)
+        {
+            if (!HasButton(frame,field)) return Rectangle.Empty;
+            var strip = Relative(field,96,-49,392,24);
+            var hit = Relative(field,264,-44,36,14);
+            if (!new Rectangle(Point.Empty,frame.Size).Contains(strip) || !strip.Contains(hit) ||
+                hit.Bottom >= field.Top || hit.Width < 5 || hit.Height < 3) return Rectangle.Empty;
+            int dark=0, white=0, zones=0;
+            using (var v = new View(frame))
+            for (int y=strip.Top; y<strip.Bottom; ++y)
+            for (int x=strip.Left; x<strip.Right; ++x)
+            {
+                int c = v.Data[y*v.Pitch+x], r=c>>16 & 255, g=c>>8 & 255, b=c&255;
+                if (r<72 && g<75 && b<85) ++dark;
+                if (r>112 && g>112 && b>112 && Math.Abs(r-b)<30)
+                {
+                    ++white;
+                    zones |= 1 << (3*(x-strip.Left)/strip.Width);
+                }
+            }
+            int pixels = strip.Width*strip.Height;
+            return zones==7 && dark*2>pixels && white*30>pixels ? hit : Rectangle.Empty;
         }
 
         internal Rectangle RefreshButton(Bitmap frame, Rectangle field)
