@@ -19,14 +19,32 @@ namespace PointKey
 
         internal void Begin(int? value)
         {
+            EnergyHeld = usingPotion = false;
             EnergyStart = previous = value;
             Recovered = 0;
+        }
+
+        // A faint leading 1 can turn 12,345 into 2,345. Counting the
+        // correction as recovery then permanently adds 10,000 to usage.
+        // Compare consecutive readings, never the cumulative session spend.
+        internal bool EnergyHeld { get; private set; }
+        internal bool AcceptsEnergy(int value)
+        {
+            const int largeStep = 8000; // Allow for an ordinary cast or regeneration next to a missing digit.
+            return usingPotion || !previous.HasValue || Math.Abs((long)value-previous.Value) < largeStep;
         }
 
         // Also count stable increases observed between casts, e.g. passive recovery.
         internal void Observe(int? value)
         {
             if (!value.HasValue || usingPotion) return;
+            EnergyHeld = !AcceptsEnergy(value.Value);
+            if (EnergyHeld) return;
+            Record(value.Value);
+        }
+
+        private void Record(int value)
+        {
             if (value > previous)
             {
                 long? sum = (long?)Recovered + value - previous;
@@ -38,7 +56,7 @@ namespace PointKey
         internal void BeforeUse(int? value)
         {
             Observe(value);
-            previous = value;
+            previous = EnergyHeld ? null : value;
             usingPotion = true;
         }
 
@@ -46,7 +64,9 @@ namespace PointKey
         {
             if (!usingPotion) return;
             usingPotion = false;
-            if (value.HasValue && previous.HasValue && value > previous) Observe(value);
+            EnergyHeld = false;
+            // Only a verified use may add a large refill in one step.
+            if (value.HasValue && previous.HasValue && value > previous) Record(value.Value);
             else { Recovered = null; previous = value; }
         }
 
@@ -54,7 +74,7 @@ namespace PointKey
         {
             if (usingPotion) AfterUse(value);
             else Observe(value);
-            EnergyEnd = value;
+            EnergyEnd = EnergyHeld ? null : value;
         }
 
         private int? Used(int? end)

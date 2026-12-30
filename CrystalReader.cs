@@ -116,6 +116,59 @@ namespace PointKey
             return best;
         }
 
+        // Only revalidate a previously identified square button. Hover may
+        // brighten its face and frame independently, hiding the brass colors.
+        internal unsafe Rectangle FindIconAtHover(Bitmap frame, Rectangle confirmed)
+        {
+            var bounds = new Rectangle(Point.Empty,frame.Size);
+            if (!bounds.Contains(confirmed) || confirmed.Width < 22 || confirmed.Height < 21 ||
+                confirmed.Width > 120 || confirmed.Height > 118) return Rectangle.Empty;
+
+            // Regions in the 55 x 53 SearchIcon reference. The wide search
+            // button in the results window has the same lens but no side rails.
+            var ring = Rectangle.FromLTRB(12,11,40,38);
+            var handle = Rectangle.FromLTRB(31,30,42,41);
+            var border = Rectangle.FromLTRB(2,2,53,52);
+            int[] sizes = { 0, -1, 1, -2, 2 };
+            using (var v = new View(frame))
+            using (var t = new View(icon))
+            foreach (int dw in sizes)
+            foreach (int dh in sizes)
+            for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx)
+            {
+                // Account only for rounding in the scale estimated by FindIcon.
+                var box = new Rectangle(confirmed.X+dx-dw/2,confirmed.Y+dy-dh/2,
+                                        confirmed.Width+dw,confirmed.Height+dh);
+                if (!bounds.Contains(box)) continue;
+                if (HoverCorrelation(v,t,box,ring,false) >= .78 &&
+                    HoverCorrelation(v,t,box,handle,false) >= .66 &&
+                    HoverCorrelation(v,t,box,border,true) >= .67) return confirmed;
+            }
+            return Rectangle.Empty;
+        }
+
+        // Normalized correlation removes a uniform brightness change. Require
+        // actual contrast in each region, ignoring the lower-right cursor area.
+        private static unsafe double HoverCorrelation(View v, View t, Rectangle box, Rectangle region, bool border)
+        {
+            double sx=0, sy=0, xx=0, yy=0, xy=0;
+            int n=0;
+            for (int y=region.Top; y<region.Bottom; ++y)
+            for (int x=region.Left; x<region.Right; ++x)
+            {
+                if (x>=37 && y>=36) continue;
+                if (border && x>=8 && x<=46 && y>=8 && y<=45) continue;
+                int ix = box.X+(2*x+1)*box.Width/(2*t.Width);
+                int iy = box.Y+(2*y+1)*box.Height/(2*t.Height);
+                double p = v.Data[iy*v.Pitch+ix] >> 8 & 255;
+                double q = t.Data[y*t.Pitch+x] >> 8 & 255;
+                ++n; sx+=p; sy+=q; xx+=p*p; yy+=q*q; xy+=p*q;
+            }
+            double a = n*xx-sx*sx, b=n*yy-sy*sy;
+            return a>n*n*80 && b>0 ? (n*xy-sx*sy)/Math.Sqrt(a*b) : 0;
+        }
+
         private static int Round(double value) { return (int)Math.Round(value); }
 
         // Compare just the useful pixels, independently of the rest of the HUD.
@@ -145,9 +198,10 @@ namespace PointKey
             return (uint)(r-21) <= 41 && (uint)(g-r-1) < 7 && (uint)(b-g-1) < 10;
         }
 
-        // A long uninterrupted horizontal strip of the input background
-        // localizes the field cheaply before the Korean OCR calls.
-        private unsafe List<Rectangle> Fields(Bitmap frame, bool entered, bool allowBlank = false)
+        // A long horizontal strip of the input background localizes the field
+        // before OCR. Only the pre-click check can supply an I-beam location.
+        private unsafe List<Rectangle> Fields(Bitmap frame, bool entered, bool allowBlank = false,
+                                              Rectangle cursor = default(Rectangle))
         {
             var found = new List<Rectangle>();
             using (var view = new View(frame))
@@ -159,7 +213,7 @@ namespace PointKey
                 {
                     if (!FieldBackground(row[i])) continue;
                     int first = i;
-                    while (i < view.Width && FieldBackground(row[i])) ++i;
+                    while (i < view.Width && (FieldBackground(row[i]) || cursor.Contains(i,y))) ++i;
                     int width = i-first;
                     if (width < 120 || width > 1120) continue;
                     int middle = first + width*4/5, top = y, bottom = y+1;
@@ -243,10 +297,10 @@ namespace PointKey
             return FindField(frame, false);
         }
 
-        private Rectangle FindField(Bitmap frame, bool requireButton)
+        private Rectangle FindField(Bitmap frame, bool requireButton, Rectangle cursor = default(Rectangle))
         {
             Rectangle result = Rectangle.Empty;
-            foreach (Rectangle field in Fields(frame,false))
+            foreach (Rectangle field in Fields(frame,false,false,cursor))
             {
                 if (requireButton && !HasButton(frame,field)) continue;
                 var text = Relative(field,-3,-6,158,30);
@@ -266,6 +320,29 @@ namespace PointKey
         internal Rectangle InputField(Bitmap frame)
         {
             return FindField(frame, true);
+        }
+
+        // A software cursor over the grey hint may hide the text we verify.
+        // Re-find the unique empty field and its button on each snapshot, then
+        // use a patch of the same input away from both text and clear button.
+        internal unsafe Rectangle InputClickArea(Bitmap frame, Rectangle confirmed)
+        {
+            if (confirmed.IsEmpty) return Rectangle.Empty;
+            var hit = Relative(confirmed,195,3,36,12);
+            if (!new Rectangle(Point.Empty,frame.Size).Contains(hit)) return Rectangle.Empty;
+            // A thin I-beam can split every background scan line of the
+            // smallest field. Allow only that narrow gap, never over the text.
+            var cursor = new Rectangle(hit.Left+hit.Width/2-5,confirmed.Top-14,11,confirmed.Height+28);
+            Rectangle current = FindField(frame,true,cursor);
+            if (current.IsEmpty || Math.Abs(current.X-confirmed.X)>3 || Math.Abs(current.Y-confirmed.Y)>3 ||
+                Math.Abs(current.Width-confirmed.Width)>Math.Max(2, Round(confirmed.Width*.02)) ||
+                Math.Abs(current.Height-confirmed.Height)>2) return Rectangle.Empty;
+            int background = 0;
+            using (var v = new View(frame))
+            for (int y=hit.Top; y<hit.Bottom; ++y)
+            for (int x=hit.Left; x<hit.Right; ++x)
+                if (FieldBackground(v.Data[y*v.Pitch+x])) ++background;
+            return background*2 > hit.Width*hit.Height ? hit : Rectangle.Empty;
         }
 
         internal Rectangle FindEnteredField(Bitmap frame)
@@ -354,7 +431,9 @@ namespace PointKey
 
         internal Rectangle RefreshButton(Bitmap frame, Rectangle field)
         {
-            return HasSearch(frame,field) ? Relative(field,551,-4,28,21) : Rectangle.Empty;
+            // Keep the cursor on the right side of the wide button so that it
+            // cannot obscure the magnifier used for the pre-click check.
+            return HasSearch(frame,field) ? Relative(field,585,9,8,8) : Rectangle.Empty;
         }
 
         private bool Matches(Bitmap frame, Rectangle crop, string expected, bool cyan)

@@ -231,7 +231,7 @@ namespace PointKey
                 bool stable = hasPrevious && delta <= tolerance;
                 Buffer.BlockCopy(current,0,previous,0,n);
                 hasPrevious = true;
-                if (Energy && !stable) return false;
+                if (Energy && !stable) { Candidate = null; return false; }
                 return Candidate.HasValue || !hasAccepted || changed > tolerance || now >= Refresh;
             }
 
@@ -300,10 +300,12 @@ namespace PointKey
                 Miss(p,version,now);
                 return;
             }
-            if (!p.Energy && value != p.Candidate)
+            // Two stable pixel masks are not two independent OCR readings.
+            // Confirm changed energy on a separate capture, just like a count.
+            if ((!p.Energy || value != energyValue) && value != p.Candidate)
             {
                 p.Candidate = value;
-                p.Next = now+150;
+                p.Next = now+(p.Energy ? 65 : 150);
                 return;
             }
             p.Accept(now);

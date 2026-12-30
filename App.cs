@@ -19,7 +19,7 @@ using WF = System.Windows.Forms;
 
 [assembly: AssemblyTitle("당신이 잠든 사이에")]
 [assembly: AssemblyProduct("당신이 잠든 사이에")]
-[assembly: AssemblyVersion("1.19.0.0")]
+[assembly: AssemblyVersion("1.20.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace PointKey
@@ -64,7 +64,7 @@ namespace PointKey
         private D.Size markSize;
         private readonly Queue<string> history = new Queue<string>();
         private readonly DispatcherTimer ticker = new DispatcherTimer();
-        private const string Title = "당신이 잠든 사이에  ·  1.19";
+        private const string Title = "당신이 잠든 사이에  ·  1.20";
 
         public Controller()
         {

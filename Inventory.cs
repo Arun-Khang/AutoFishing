@@ -46,10 +46,10 @@ namespace PointKey
             var area = Locate(window,frame,targetArea,450);
             if (area.IsEmpty || !VisibleInGame(window,field))
                 throw new InvalidOperationException("통합 검색 위쪽 안내 문구를 확인하지 못했습니다. 가림 상태를 확인하거나 ‘검색 후 투척 지점 클릭’을 켜 주세요.");
-            if (!ClickVerified(window,frame,area,targetArea,!preparing))
+            if (!ClickVerified(window,frame,SearchNotice,area,targetArea,!preparing))
             {
                 if (Finished()) return;
-                throw new InvalidOperationException("검색창 위치가 달라져 스킬 입력을 중단했습니다.");
+                throw new InvalidOperationException("검색창 입력 상태를 확인하지 못해 스킬 입력을 중단했습니다.");
             }
             if (Locate(window,frame,targetArea,350).IsEmpty)
                 throw new InvalidOperationException("클릭 후 검색창 상태를 확인하지 못해 스킬 입력을 중단했습니다.");
@@ -217,7 +217,9 @@ namespace PointKey
                     }
                     else Log("기존 인벤토리 사용  ·  I 입력 생략");
 
-                    ClickVerified(window,frame,bagButton,reader.FindIcon);
+                    ClickVerified(window,frame,BagLens,bagButton,delegate(Bitmap image) {
+                        return reader.FindIconAtHover(image,bagButton);
+                    },false,reader.FindIcon);
                     field = Locate(window,frame,reader.InputField,1050);
                     entered = field.IsEmpty;
                     if (entered) field = Locate(window,frame,reader.FindEnteredField,1000);
@@ -243,12 +245,15 @@ namespace PointKey
                     var button = reader.RefreshButton(frame,field);
                     if (!VisibleInGame(window,button))
                         throw new InvalidOperationException("검색 결과의 돋보기를 확인할 수 없습니다. 통합 검색을 확인하세요.");
-                    ClickVerified(window,frame,button,delegate(Bitmap image) { return reader.RefreshButton(image,field); });
+                    ClickVerified(window,frame,RefreshLens,button,delegate(Bitmap image) { return reader.RefreshButton(image,field); });
                     Log("기존 검색 결과 갱신  ·  검색어 재입력 생략");
                 }
                 else
                 {
-                    ClickVerified(window,frame,field,reader.InputField);
+                    Func<Bitmap,Rectangle> inputArea = delegate(Bitmap image) { return reader.InputClickArea(image,field); };
+                    var input = Locate(window,frame,inputArea,450);
+                    if (input.IsEmpty) throw new InvalidOperationException("검색 입력란의 빈 공간을 확인하지 못했습니다.");
+                    ClickVerified(window,frame,SearchBox,input,inputArea);
                     foreach (char c in "생명의 결정")
                     {
                         EnsureSession(window);
@@ -313,7 +318,7 @@ namespace PointKey
                 var button = reader.RefreshButton(frame,crystalField);
                 if (!VisibleInGame(window,button) || !VisibleInGame(window,crystalField)) return;
                 if (!final && Finished()) return;
-                if (!ClickVerified(window,frame,button,delegate(Bitmap image) {
+                if (!ClickVerified(window,frame,RefreshLens,button,delegate(Bitmap image) {
                     return reader.RefreshButton(image,crystalField);
                 },!final)) return;
                 refreshedCast = sequence.CastId;

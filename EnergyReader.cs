@@ -53,8 +53,53 @@ namespace PointKey
             // Do not use the green fill or clamp the value to its denominator:
             // potion use can legitimately put the current value above the cap.
             int? current = scale < .8 ? ReadCompact(frame, area, scale) : ReadStandard(frame, area);
+            if (current >= 1000 && current <= 9999 && FadedPrefix(frame, area)) return null;
             if (current.HasValue) LastArea = area;
             return current;
+        }
+
+        // A faded leading stroke can be lost by every OCR variant. Only
+        // withhold suspicious four-digit readings. Never invent a digit.
+        private static bool FadedPrefix(Bitmap frame, Rectangle area)
+        {
+            double scale = area.Width / 115.0;
+            int left = 0, right = area.Width-1;
+            while (left < area.Width/3 && !BrightColumn(frame, area, left)) ++left;
+            while (right > 2*area.Width/3 && !BrightColumn(frame, area, right)) --right;
+            if (left >= area.Width/3 || right <= 2*area.Width/3 ||
+                left + right + 1 - area.Width < 5*scale) return false;
+
+            // Look one digit to the left of the bright run. A vertical
+            // stroke has a brighter middle and darker pixels on both sides.
+            int reach = Math.Max(2, (int)Math.Round(2.4*scale));
+            int y0 = area.Height/4, y1 = area.Height-y0;
+            int start = Math.Max(reach, left-(int)Math.Ceiling(9*scale));
+            int end = left-(int)Math.Round(3*scale);
+            for (int x=start; x<=end; ++x)
+            {
+                int hits = 0;
+                for (int y=y0; y<y1; ++y)
+                {
+                    int center = White(frame,area,x,y);
+                    int a = White(frame,area,x-reach,y), b = White(frame,area,x+reach,y);
+                    if (center < 110 && center >= Math.Max(a,b)+12) ++hits;
+                }
+                if (hits*4 >= 3*(y1-y0)) return true;
+            }
+            return false;
+        }
+
+        private static bool BrightColumn(Bitmap frame, Rectangle area, int x)
+        {
+            for (int y=1; y<area.Height-1; ++y)
+                if (White(frame,area,x,y) >= 110) return true;
+            return false;
+        }
+
+        private static int White(Bitmap frame, Rectangle area, int x, int y)
+        {
+            var c = frame.GetPixel(area.X+x,area.Y+y);
+            return Math.Min(c.R,Math.Min(c.G,c.B));
         }
 
         private int? ReadStandard(Bitmap frame, Rectangle area)
@@ -191,4 +236,3 @@ namespace PointKey
         }
     }
 }
-

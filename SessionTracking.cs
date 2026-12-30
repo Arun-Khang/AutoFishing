@@ -60,7 +60,7 @@ namespace PointKey
             {
                 using (var reader = new EnergyReader())
                 {
-                    int? prior = null;
+                    int? prior = null, held = null;
                     for (int i=0; i<attempts; ++i)
                     {
                         if (!finalRead && cancelled) return null;
@@ -72,9 +72,18 @@ namespace PointKey
                         if (!Desktop.IsActive(target) || Desktop.Bounds(target)!=window) break;
                         if (!next.HasValue || next <= mustExceed || !VisibleInGame(window,reader.LastArea))
                         { prior = null; continue; }
+                        if (!Totals.AcceptsEnergy(next.Value))
+                        {
+                            held = next;
+                            prior = null;
+                            continue;
+                        }
                         if (next == prior) { energyDigits = reader.LastArea; return next; }
                         prior = next;
                     }
+                    if (held.HasValue)
+                        Log("기운 급변  ·  직전 " + SessionTotals.Number(Totals.Current) +
+                            "  ·  판독 " + SessionTotals.Number(held) + "  ·  수치 확인 불가");
                 }
             }
             catch (Exception ex) { Log("기운 판독 생략  ·  " + ex.GetBaseException().Message); }
@@ -112,25 +121,84 @@ namespace PointKey
             return Rectangle.Empty;
         }
 
-        private bool ClickVerified(Rectangle window, Bitmap frame, Rectangle area, Func<Bitmap,Rectangle> verify, bool duringFishing = false)
+        private const string BagLens = "인벤토리 돋보기", SearchBox = "검색 입력란",
+            RefreshLens = "결과 새로고침", SearchNotice = "검색창 안내 문구";
+
+        private static void CheckControl(string label, Rectangle original, Rectangle found)
         {
-            EnsureSession(window);
-            Point point = new Point(window.Left+area.Left+area.Width/2, window.Top+area.Top+area.Height/2);
-            string issue = Desktop.PointProblem(target,point) ?? Desktop.MoveProblem(point);
-            if (issue != null) throw new InvalidOperationException("통합 검색 위치  ·  " + issue);
-            PauseForUi(window,65);
-            Rectangle now = Locate(window,frame,verify,350);
-            if (duringFishing && (Finished() || now.IsEmpty)) return false;
-            if (!now.Contains(point.X-window.X,point.Y-window.Y) || !Desktop.At(point) ||
-                Desktop.PointProblem(target,point) != null)
-                throw new InvalidOperationException("클릭 직전에 통합 검색 위치가 바뀌었습니다.");
-            EnsureSession(window);
-            if (duringFishing && Finished()) return false;
-            Desktop.MouseButton(false);
-            try { PauseForUi(window,50,true); }
-            finally { Desktop.MouseButton(true); }
-            PauseForUi(window,180);
-            return true;
+            // A second icon elsewhere must never become the new click target.
+            int tolerance = Math.Min(6,Math.Max(3,Math.Min(original.Width,original.Height)/8));
+            if (Math.Abs(original.Left-found.Left)>tolerance || Math.Abs(original.Top-found.Top)>tolerance ||
+                Math.Abs(original.Right-found.Right)>tolerance || Math.Abs(original.Bottom-found.Bottom)>tolerance)
+                throw new InvalidOperationException(label + " 위치가 달라져 클릭을 중단했습니다.");
+        }
+
+        private bool LeaveControl(Rectangle window, Rectangle area)
+        {
+            int x = window.X + area.Left + area.Width/2, y = window.Y + area.Top + area.Height/2;
+            int dx = area.Width/2+85, dy = area.Height/2+75;
+            foreach (Point p in new[] { new Point(x,y-dy), new Point(x,y+dy), new Point(x+dx,y), new Point(x-dx,y) })
+            {
+                if (!window.Contains(p) || Desktop.PointProblem(target,p)!=null) continue;
+                EnsureSession(window);
+                if (Desktop.MoveProblem(p)!=null) return false;
+                PauseForUi(window,130);
+                return Desktop.At(p);
+            }
+            return false;
+        }
+
+        // Retry only the visual check and pointer move, never a mouse press.
+        private bool ClickVerified(Rectangle window, Bitmap frame, string label, Rectangle area,
+            Func<Bitmap,Rectangle> verify, bool duringFishing = false, Func<Bitmap,Rectangle> unhovered = null)
+        {
+            string reason = "다시 인식하지 못했습니다.";
+            if (!VisibleInGame(window,area)) throw new InvalidOperationException(label + " 위치 또는 가림 상태를 확인하세요.");
+            for (int attempt=0; attempt<2; ++attempt)
+            {
+                EnsureSession(window);
+                if (duringFishing && Finished()) return false;
+                // Stay within the cursor masks on the lens and the blank
+                // part of the input. A second attempt changes the hover point.
+                int x = label==BagLens ? (attempt==0 ? 70 : 79) : 50;
+                int y = label==BagLens ? x : (attempt==0 ? 50 : 69);
+                var local = new Point(area.Left+area.Width*x/100, area.Top+area.Height*y/100);
+                var point = new Point(window.X+local.X,window.Y+local.Y);
+                string issue = Desktop.PointProblem(target,point) ?? Desktop.MoveProblem(point);
+                if (issue != null) throw new InvalidOperationException(label + "  ·  " + issue);
+                PauseForUi(window,65);
+                var now = Locate(window,frame,verify,220);
+                EnsureSession(window);
+                if (duringFishing && Finished()) return false;
+                if (!VisibleInGame(window,area) || Desktop.PointProblem(target,point)!=null)
+                    throw new InvalidOperationException(label + " 클릭 지점이 가려졌습니다.");
+                if (!now.IsEmpty) CheckControl(label,area,now);
+                Point cursor = Desktop.CursorPosition();
+                var actual = new Point(cursor.X-window.X,cursor.Y-window.Y);
+                int offset = Math.Max(Math.Abs(cursor.X-point.X),Math.Abs(cursor.Y-point.Y));
+                if (offset>8)
+                    throw new InvalidOperationException(label + "에서 커서가 벗어나 클릭을 중단했습니다.");
+                if (offset<=1 && now.Contains(local) && area.Contains(actual) && now.Contains(actual) &&
+                    Desktop.PointProblem(target,cursor)==null && Desktop.At(point))
+                {
+                    EnsureSession(window);
+                    if (duringFishing && Finished()) return false;
+                    Desktop.MouseButton(false);
+                    try { PauseForUi(window,50,true); }
+                    finally { Desktop.MouseButton(true); }
+                    PauseForUi(window,180);
+                    return true;
+                }
+                reason = now.IsEmpty ? "커서를 올린 뒤 다시 인식하지 못했습니다." : "커서 위치를 확인하지 못했습니다.";
+                if (attempt!=0) break;
+                Log(label + "  ·  " + reason + " 클릭 없이 재확인합니다.");
+                if (!LeaveControl(window,area)) break;
+                var restored = Locate(window,frame,unhovered ?? verify,350);
+                if (restored.IsEmpty) { reason = "원래 위치에서 다시 찾지 못했습니다."; break; }
+                CheckControl(label,area,restored);
+            }
+            if (duringFishing && label==RefreshLens) { Log(label + " 생략  ·  " + reason); return false; }
+            throw new InvalidOperationException(label + "  ·  " + reason);
         }
 
         private bool WaitForQuery(Rectangle window, Bitmap frame, CrystalReader reader, Rectangle field)

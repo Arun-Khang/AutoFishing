@@ -33,7 +33,14 @@ namespace PointKey
             UpdateMeters(true);
         }
 
-        private void OnEnergy(int reading) { Totals.Observe(reading); }
+        private void OnEnergy(int reading)
+        {
+            bool held = Totals.EnergyHeld;
+            Totals.Observe(reading);
+            if (Totals.EnergyHeld && !held)
+                Log("기운 급변 보류  ·  직전 " + SessionTotals.Number(Totals.Current) +
+                    "  ·  판독 " + SessionTotals.Number(reading) + "  ·  소모·회복량에 반영하지 않았습니다.");
+        }
         private void OnCrystal(int reading)
         {
             if (lastCrystal != reading)
@@ -58,7 +65,7 @@ namespace PointKey
             var old = meters;
             int? gained = lastCrystal - Totals.CrystalsStart;
             var panel = Panel;
-            bool e = sampler.EnergyStale, c = sampler.CrystalsStale;
+            bool e = sampler.EnergyStale || Totals.EnergyHeld, c = sampler.CrystalsStale;
             if (old==null || old.Energy!=Totals.Current || old.Consumed!=Totals.UsedSoFar ||
                 old.Gained!=gained || old.EnergyStale!=e || old.CrystalsStale!=c || old.Panel!=panel)
                 meters = new MeterValues(Totals.Current,Totals.UsedSoFar,gained,e,c,panel);
