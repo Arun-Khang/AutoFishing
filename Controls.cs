@@ -75,7 +75,7 @@ namespace PointKey
         {
             var hint = UI<TextBlock>("RecoveryHint");
             hint.Text = !canReadKorean ? "Windows 한국어 OCR을 설치하면 사용할 수 있습니다." :
-                AutoRefill ? "부족 알림이 뜨면 중급 회복물약을 최대 수량 사용합니다." : "자동 보충을 껐습니다. 물약을 사용하지 않습니다.";
+                AutoRefill ? "중급 물약 최대 사용 · 초과 경고도 자동 확인" : "자동 보충을 껐습니다. 물약을 사용하지 않습니다.";
             hint.Foreground = Paint(AutoRefill ? "#075F5C" : "#526782");
         }
 
@@ -234,7 +234,10 @@ namespace PointKey
                 string report = await Task.Run(delegate {
                     var finder = new PotionFinder();
                     D.Point point,knob,end;
-                    D.Rectangle row;
+                    D.Rectangle row,confirmation;
+                    if (finder.FindOverflow(frame,out confirmation))
+                        return confirmation.IsEmpty ? "회복량 초과 창 판독 불가  ·  문구와 버튼을 확인하세요." :
+                            "최대 회복량 초과 창 확인  ·  사용 버튼 인식  ·  클릭하지 않았습니다.";
                     string notice = !canReadKorean ? "한국어 OCR 없음" : new KoreanOcr().Insufficient(frame) ?
                         "부족 문구 있음" : "부족 문구 없음";
                     bool bar = finder.FindBar(frame,out point);

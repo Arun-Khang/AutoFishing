@@ -191,6 +191,24 @@ namespace PointKey
             return green/(double)Math.Max(1,total);
         }
 
+        private void ConfirmOverflow(PotionFinder finder, Bitmap frame, Rectangle button)
+        {
+            if (!VisibleInGame(dialogBounds,button))
+                throw new InvalidOperationException("최대 회복량 초과 창의 사용 버튼이 가려져 보충을 멈췄습니다.");
+
+            // The right side of the left button leaves both labels visible on hover.
+            var click=new Point(button.Left+button.Width*86/100,button.Top+button.Height/2);
+            state = "최대 회복량 초과 확인";
+            MouseAction(click,click,button,delegate {
+                Snap(frame);
+                Rectangle current;
+                return finder.FindOverflow(frame,out current) && current.Contains(click) &&
+                    Close(current.Location,button.Location) && Math.Abs(current.Right-button.Right)<=3 &&
+                    Math.Abs(current.Bottom-button.Bottom)<=3 && VisibleInGame(dialogBounds,current);
+            });
+            Log("최대 회복량 초과  ·  확인 창의 사용 버튼 한 번 클릭");
+        }
+
         private void Replenish(Rectangle initial,Bitmap frame)
         {
             dialogBounds = initial;
@@ -248,44 +266,76 @@ namespace PointKey
                 return true;
             });
 
-            // There is deliberately no retry of Use. Wait for the row to
-            // reset or the dialog to close with a visible increase in energy.
-            bool stillOpen = false;
-            int stable = 0;
+            // A second Use button belongs to a separate, optional prompt.
+            // It can cover the entire potion row. Never click either button twice.
+            bool stillOpen=false, confirmed=false, recoverySeen=false;
             state = "보충 결과 확인";
-            Until(delegate {
-                Snap(frame);
-                Point a,z,plus,button;
-                bool rowVisible = SameRow(finder,frame,row);
-                bool reset = rowVisible && finder.FindSlider(frame,row,out a,out z)
-                    && a.X < z.X-row.Width*.12 && !finder.IsMaximum(frame,row)
-                    && !finder.FindUse(frame,row,out button);
-                bool filled = finder.FindBar(frame,out plus) && Close(open,plus)
-                    && Energy(frame,plus,finder.LastBarWidth) > before+.05;
-                if ((!reset && !filled) || (stillOpen != rowVisible)) stable=0;
-                stillOpen = rowVisible;
-                if (!reset && !filled) return false;
-                return ++stable >= 2;
-            }, 4000, "중급 물약 사용 결과가 불분명해 재사용하지 않고 멈췄습니다. 게임에서 보충 상태를 확인하세요.");
+            for (;;)
+            {
+                int stable=0;
+                bool warningSeen=false;
+                Rectangle button=Rectangle.Empty;
+                long settle=Elapsed+350;
+                Until(delegate {
+                    Snap(frame);
+                    Rectangle candidate;
+                    if (finder.FindOverflow(frame,out candidate))
+                    {
+                        stable=0;
+                        if (confirmed) return false;
+                        if (!warningSeen && candidate.IsEmpty)
+                            Log("회복 확인 창  ·  문구 또는 버튼이 불분명해 클릭하지 않고 다시 확인합니다.");
+                        warningSeen=true;
+                        if (candidate.IsEmpty) return false;
+                        button=candidate;
+                        return true;
+                    }
+                    // An unreadable prompt is never permission to send Esc.
+                    if (warningSeen || Elapsed<settle) return false;
+                    Point a=Point.Empty,z=Point.Empty,plus,unused;
+                    bool rowVisible=SameRow(finder,frame,row);
+                    bool slider=rowVisible && finder.FindSlider(frame,row,out a,out z);
+                    bool reset=slider && a.X<z.X-row.Width*.12 && !finder.IsMaximum(frame,row)
+                        && !finder.FindUse(frame,row,out unused);
+                    bool filled=finder.FindBar(frame,out plus) && Close(open,plus)
+                        && Energy(frame,plus,finder.LastBarWidth)>before+.05;
+                    // The bar can be hidden until Esc. After a confirmed prompt
+                    // we may close the original row and check the bar afterwards.
+                    if (!reset && !filled && !(confirmed && slider)) { stable=0; return false; }
+                    if (stillOpen!=rowVisible || recoverySeen!=(reset || filled)) stable=0;
+                    stillOpen=rowVisible;
+                    recoverySeen=reset || filled;
+                    return ++stable>=2;
+                },4500,confirmed ? "확인 창이 닫히거나 보충된 것을 확인하지 못해 추가 입력 없이 멈췄습니다." :
+                    "중급 물약 사용 결과가 불분명해 재사용하지 않고 멈췄습니다. 게임에서 보충 상태를 확인하세요.");
+                if (button.IsEmpty) break;
+                ConfirmOverflow(finder,frame,button);
+                confirmed=true;
+                state="보충 결과 확인";
+            }
 
             if (stillOpen)
             {
                 Snap(frame);
-                if (!SameRow(finder,frame,row))
+                Rectangle prompt;
+                if (finder.FindOverflow(frame,out prompt) || !SameRow(finder,frame,row) || !VisibleInGame(dialogBounds,row))
                     throw new InvalidOperationException("보충 창이 바뀌어 Esc를 보내지 않았습니다.");
                 var escape = Desktop.ScanCode(target,0x1b);
                 StillHere(false);
                 Desktop.Send(escape,false);
                 try { Delay(45); } finally { Desktop.Send(escape,true); }
+                Log("보충 창  ·  Esc 한 번 입력");
                 Delay(180);
             }
             state = "보충 창 닫힘 확인";
             Until(delegate {
                 Snap(frame);
                 Point plus;
-                Rectangle other;
-                return !finder.FindRow(frame,out other) && finder.FindBar(frame,out plus) && Close(open,plus);
-            }, 3200, "보충 창이 닫혔는지 확인하지 못해 낚시를 재개하지 않았습니다.");
+                Rectangle other,prompt;
+                return !finder.FindOverflow(frame,out prompt) && !finder.FindRow(frame,out other) &&
+                    finder.FindBar(frame,out plus) && Close(open,plus) &&
+                    (recoverySeen || Energy(frame,plus,finder.LastBarWidth)>before+.05);
+            }, 3200, "보충 결과와 물약 창 닫힘을 확인하지 못해 낚시를 재개하지 않았습니다.");
             if (Totals != null)
             {
                 int? afterUse = ReadEnergy(initial,frame,beforeUse,8);

@@ -19,7 +19,7 @@ using WF = System.Windows.Forms;
 
 [assembly: AssemblyTitle("당신이 잠든 사이에")]
 [assembly: AssemblyProduct("당신이 잠든 사이에")]
-[assembly: AssemblyVersion("1.20.0.0")]
+[assembly: AssemblyVersion("1.21.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace PointKey
@@ -64,7 +64,7 @@ namespace PointKey
         private D.Size markSize;
         private readonly Queue<string> history = new Queue<string>();
         private readonly DispatcherTimer ticker = new DispatcherTimer();
-        private const string Title = "당신이 잠든 사이에  ·  1.20";
+        private const string Title = "당신이 잠든 사이에  ·  1.21";
 
         public Controller()
         {
@@ -613,7 +613,7 @@ namespace PointKey
                 "3. 로스트아크에서는 어느 위치에 던져도 게임 창 중앙의 민트색 사각형 안에서만 느낌표를 찾습니다. 다른 프로그램은 던진 위치를 기준으로 합니다. ‘인식 테스트’는 키 입력 없이 같은 범위를 검사합니다. 해상도를 바꾸면 위치를 다시 지정하세요. 작은 숫자가 흐리면 게임 UI를 키워 보세요.\n\n" +
                 "4. 시작 버튼이나 F8을 누르면 사전 점검 결과가 3초간 표시됩니다. 주의 항목이 있어도 자동으로 시작하며 필수 항목 오류 시 멈춥니다. 다시 누를 때는 원래 위치만 사용합니다. 기본 금색 느낌표는 물빛에 따라 색 차이를 보정합니다. 로스트아크에서는 던진 뒤 1.5초부터 새 표시를 확인하고 2초가 지난 뒤에만 반응합니다. 같은 곳에서 0.06초 이상 간격으로 확인하며 반응 시한은 1.5초입니다. 정상 입력 후 7초를 기다립니다.\n\n" +
                 "5. 한국어 OCR로 게임 창 전체에서 결과를 읽습니다. 로스트아크에서 느낌표를 기다리던 중 ‘길드 미션 달성’이 새로 뜨면 추가 입력 없이 7초 후 다음 위치로 이동합니다. 실패 시 3초 후, 던진 뒤 아무 결과도 확인하지 못하면 20초에 다시 던집니다. 시간 종료와 중단 키가 우선합니다.\n\n" +
-                "6. 자동 보충을 켜면 ‘생명의 기운이 부족합니다.’ 알림을 Windows 한국어 OCR로 읽습니다. 중급 생명의 기운 회복물약에 한해 수량을 최대로 설정하고 사용합니다. 보충 결과가 불분명하면 추가로 사용하지 않고 멈춥니다. ‘보충 확인’은 화면만 검사합니다.\n\n" +
+                "6. 자동 보충을 켜면 ‘생명의 기운이 부족합니다.’ 알림을 Windows 한국어 OCR로 읽습니다. 중급 생명의 기운 회복물약을 최대 수량 사용합니다. ‘최대 회복량 초과’ 창이 뜨면 ‘사용’을 확인하고 남은 물약 창을 Esc로 닫습니다. 초과량을 모두 쓸 때까지 자연 회복은 멈춥니다. 결과가 불분명하면 재사용하지 않습니다. ‘보충 확인’은 화면만 검사합니다.\n\n" +
                 "7. 인벤토리가 열려 있으면 그대로 사용합니다. 통합 검색은 중앙과 낚시 위치를 가리지 않게 옆에 두세요. 실행 중 현재 기운과 추정 소모량, 귀속을 뺀 결정 증감을 표시합니다. 검색 후에는 입력란 위 안내 문구를 클릭합니다. 여전히 키가 검색창에 들어가면 03의 ‘검색 후 투척 지점 클릭’을 켜세요. 게임 설정에 따라 이동이나 공격이 발생할 수 있습니다.\n\n" +
                 "중단 후 ‘입력 기록’에서 집계와 입력 이유를 확인할 수 있습니다. 앱을 닫으면 기록이 사라집니다.",
                 "당신이 잠든 사이에 사용법", MessageBoxButton.OK, MessageBoxImage.Information);

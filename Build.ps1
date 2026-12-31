@@ -28,7 +28,7 @@ $params = @(
     "/r:$meta\Windows.Graphics.winmd","/r:$meta\Windows.Storage.winmd",
     "/resource:$buildRoot\SearchIcon.png,SearchIcon.png","/resource:$buildRoot\SearchField.png,SearchField.png",
     "/resource:$buildRoot\Main.xaml,Main.xaml","/resource:$buildRoot\Skill.png,Skill.png","/resource:$buildRoot\SkillSquare.png,SkillSquare.png",
-    "/resource:$buildRoot\GoldMark.dat,GoldMark.dat",
+    "/resource:$buildRoot\GoldMark.dat,GoldMark.dat","/resource:$buildRoot\Overflow.dat,Overflow.dat",
     "/resource:$buildRoot\Fishing.png,Fishing.png",
     "/resource:$buildRoot\Recovery1.png,Recovery1.png","/resource:$buildRoot\Recovery2.png,Recovery2.png",
     "/resource:$buildRoot\Recovery3.png,Recovery3.png","/resource:$buildRoot\Recovery4.png,Recovery4.png"

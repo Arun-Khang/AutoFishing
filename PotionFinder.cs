@@ -129,6 +129,134 @@ namespace PointKey
             using (var b = new Bitmap(s)) return new Bitmap(b);
         }
 
+        // The extra confirmation can appear anywhere in the client. Locate
+        // its green tick and red X first, without assuming a screen resolution.
+        private static bool ButtonMark(int c, bool accept)
+        {
+            int r=c>>16 & 255, g=c>>8 & 255, b=c & 255;
+            return accept ? g>65 && g-r>20 && g-b>17 : r>90 && r-g>42 && r-b>42;
+        }
+
+        private static Rectangle MarkBounds(View v, int x, int y, double scale, bool accept)
+        {
+            int radius=(int)Math.Ceiling(33*scale);
+            int l=v.Width, t=v.Height, r=-1, b=-1;
+            for (int j=Math.Max(y-radius,0); j<=Math.Min(y+radius,v.Height-1); ++j)
+            for (int i=Math.Max(x-radius,0); i<=Math.Min(x+radius,v.Width-1); ++i)
+            {
+                if (!ButtonMark(v.Data[j*v.Pitch+i],accept)) continue;
+                l=Math.Min(l,i); t=Math.Min(t,j); r=Math.Max(r,i); b=Math.Max(b,j);
+            }
+            return r>=l ? Rectangle.FromLTRB(l,t,r+1,b+1) : Rectangle.Empty;
+        }
+
+        // Mean intensity of 2x2 cells in just the title, two labels,
+        // yellow warning and confirmation question. No reference pixels from the surrounding game window.
+        private sealed class Caption
+        {
+            private readonly int x, y, width;
+            private readonly byte[] cells;
+            private readonly double mean, variance;
+
+            internal Caption(BinaryReader data,int x,int y,int w,int h)
+            {
+                this.x=x;
+                this.y=y;
+                width=w/2;
+                cells=data.ReadBytes(width*(h/2));
+                if (cells.Length!=w*h/4) throw new InvalidDataException();
+                foreach (byte a in cells) mean+=a;
+                mean/=cells.Length;
+                foreach (byte a in cells) variance+=(a-mean)*(a-mean);
+            }
+
+            internal bool Matches(View v,double cx,double cy,double scale,bool yellow,double threshold)
+            {
+                double left=cx+(x+.5-287.5)*scale, top=cy+(y+.5-222.5)*scale;
+                int margin=(int)Math.Ceiling(3*scale)+1;
+                if (left<margin || top<margin || left+2*width*scale+margin>=v.Width ||
+                    top+2*(cells.Length/width)*scale+margin>=v.Height) return false;
+                // Registration can differ by a couple of pixels between the
+                // text and icons. Compare contrast so hover tint is harmless.
+                for (int dy=-margin; dy<=margin; ++dy)
+                for (int dx=-margin; dx<=margin; ++dx)
+                {
+                    double sum=0, squares=0, dot=0;
+                    for (int n=0; n<cells.Length; ++n)
+                    {
+                        int i=(int)(left+2*(n%width)*scale+.5)+dx;
+                        int j=(int)(top+2*(n/width)*scale+.5)+dy;
+                        int c=v.Data[j*v.Pitch+i], a=c>>8 & 255;
+                        if (yellow) a=Math.Max(0,a-(c & 255));
+                        sum+=a; squares+=a*a; dot+=a*cells[n];
+                    }
+                    double contrast=squares-sum*sum/cells.Length;
+                    if (contrast>cells.Length*250 && dot-mean*sum>=threshold*Math.Sqrt(variance*contrast))
+                        return true;
+                }
+                return false;
+            }
+        }
+
+        private Caption heading, confirm, cancel, warning, question;
+        private void LoadWarning()
+        {
+            if (question!=null) return;
+            using (var data=new BinaryReader(typeof(PotionFinder).Assembly.GetManifestResourceStream("Overflow.dat")))
+            {
+                heading=new Caption(data,171,24,164,28);
+                confirm=new Caption(data,169,209,44,26);
+                cancel=new Caption(data,318,209,46,26);
+                warning=new Caption(data,146,102,276,24);
+                question=new Caption(data,146,153,214,26);
+            }
+        }
+
+        // True with an empty target means a warning is present but unsafe
+        // to confirm. Do not interpret the row behind it as a completed use.
+        internal bool FindOverflow(Bitmap frame, out Rectangle use)
+        {
+            use=Rectangle.Empty;
+            bool found=false;
+            Rectangle previous=Rectangle.Empty;
+            using (var v=new View(frame))
+            for (int y=92; y<v.Height; y+=3)
+            {
+                int* line=v.Data+y*v.Pitch;
+                int green=-500;
+                for (int x=0; x<v.Width; ++x)
+                {
+                    if (ButtonMark(line[x],true)) { green=x; continue; }
+                    int gap=x-green;
+                    if (gap<55 || gap>330 || !ButtonMark(line[x],false) || previous.Contains(x,y)) continue;
+                    double guess=gap/138.0;
+                    int tickX=green;
+                    green=-500;
+                    var cross=MarkBounds(v,x,y,guess,false);
+                    if (cross.Width<13*guess || cross.Width>32*guess || cross.Height<13*guess ||
+                        cross.Height>32*guess) continue;
+                    var tick=MarkBounds(v,tickX,y,guess,true);
+                    if (tick.Width<16*guess || tick.Width>39*guess || tick.Height<12*guess ||
+                        tick.Height>36*guess) continue;
+                    double cx=(cross.Left+cross.Right-1)*.5, cy=(cross.Top+cross.Bottom-1)*.5;
+                    double scale=(cx-(tick.Left+tick.Right-1)*.5)/148.5;
+                    if (scale<.47 || scale>2.1 || Math.Abs(cy-(tick.Top+tick.Bottom-1)*.5)>5*scale+1) continue;
+                    LoadWarning();
+                    bool titleOk=heading.Matches(v,cx,cy,scale,false,.56);
+                    bool bodyOk=warning.Matches(v,cx,cy,scale,true,.48);
+                    if (!titleOk && !bodyOk) continue;
+                    previous=cross;
+                    if (found) { use=Rectangle.Empty; return true; }
+                    found=true;
+                    if (!titleOk || !bodyOk || !question.Matches(v,cx,cy,scale,false,.51) ||
+                        !confirm.Matches(v,cx,cy,scale,false,.54) || !cancel.Matches(v,cx,cy,scale,false,.54)) continue;
+                    use=new Rectangle((int)Math.Round(cx-166*scale),(int)Math.Round(cy-16*scale),
+                        (int)Math.Round(114*scale),(int)Math.Round(32*scale));
+                }
+            }
+            return found;
+        }
+
         private static bool Gold(int c)
         {
             int r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
@@ -369,5 +497,3 @@ namespace PointKey
         }
     }
 }
-
-
