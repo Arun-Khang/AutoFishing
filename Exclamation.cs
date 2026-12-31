@@ -187,9 +187,135 @@ namespace PointKey
                         if (best == 0) return true;
                     }
                 }
-                return best < int.MaxValue;
+                return best < int.MaxValue || TryMuted(origin,stride,w,h,minHeight,thresholdPercent,out match);
             }
             finally { frame.UnlockBits(bits); }
+        }
+
+        // Faint gold can lose the orange hue change at the neck after
+        // resampling. Only run this second pass if the original detector found
+        // nothing. Use the two recessed centers as scale and position anchors.
+        // Green-channel profile down the interior of the 8 x 34 sample.
+        private static readonly byte[] mutedProfile = {
+            185,170,132,125,134,152,160,171,176,179,181,181,180,180,181,182,182,
+            183,185,187,187,189,190,192,193,188,153,163,142,127,142,172,187
+        };
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int G(int c) { return (c>>8)&255; }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool Warm(int c)
+        {
+            int r=(c>>16)&255, g=G(c), b=c&255;
+            return r>=94 && g>=68 && b>=24 && r-g>=-12 && r-g<=68 &&
+                r-b>=24 && g-b>=11 && g-b<=108;
+        }
+
+        private static unsafe bool Recess(int* p, int stride, bool top)
+        {
+            int g=G(*p);
+            if (!Warm(*p) || ((*p>>16)&255)-g<10) return false;
+            if (g<G(p[-stride]) && g<=G(p[stride])) return true;
+            if (!top) return false;
+            // The wide top recess may shift one row with noise. Compare
+            // three-row averages there, keeping the dot separate from the neck.
+            return G(p[stride])<G(p[-2*stride]) && G(p[-stride])<=G(p[2*stride]);
+        }
+
+        private static unsafe bool Shoulders(int* p, int offset)
+        {
+            int a=p[-offset], b=p[offset], g=G(*p);
+            return G(a)+G(b)-2*g>=17 && Math.Min(G(a),G(b))>=g-5 && Warm(a) && Warm(b);
+        }
+
+        private static unsafe int MeanGreen(int* p, int stride)
+        {
+            return (G(p[-stride])+G(*p)+G(p[stride])+1)/3;
+        }
+
+        private static unsafe bool MutedShape(int* p, int stride, int d, int width, int threshold)
+        {
+            // p is the upper recess. The dot lies d pixels below it.
+            int* dot=p+d*stride;
+            int edge=(3*d+13)/26;
+            int cap=G(p[-edge*stride]);
+            int baseG=G(dot[edge*stride]);
+            int inner=(2*d+13)/26;
+            cap=Math.Max(cap,G(p[-inner*stride]));
+            baseG=Math.Max(baseG,G(dot[inner*stride]));
+            int shoulder=Math.Max(2,(width+1)/4);
+            if (cap<G(*p)+10 || baseG<G(*dot)+10 ||
+                !Shoulders(p,shoulder) || !Shoulders(dot,shoulder)) return false;
+
+            int shaft=MeanGreen(p+((12*d+13)/26)*stride,stride);
+            int lower=MeanGreen(p+((20*d+13)/26)*stride,stride);
+            if (shaft<Math.Max(G(*p),G(*dot))+19 || lower<shaft+2) return false;
+            int aDrop=shaft-G(*p), bDrop=shaft-G(*dot);
+            if (Math.Min(aDrop,bDrop)*2<Math.Max(aDrop,bDrop)) return false;
+            int* waist=dot-edge*stride;
+            int side=(width+1)/3;
+            if (lower-G(waist[0])<10 && lower-G(waist[-stride])<10 && lower-G(waist[stride])<10)
+                return false;
+            if (G(waist[-side])>=lower-12 && G(waist[side])>=lower-12) return false;
+            // Reject broken shafts and gaps even if the average would match.
+            for (int i=0;i<=d;++i)
+            {
+                int* row=p+i*stride;
+                if (!Warm(row[0]) || !Warm(row[-1])) return false;
+                if (i>=d/4 && i<=d*3/4 && (!Warm(row[1]) || Math.Abs(G(row[-1])-G(row[0]))>23 ||
+                    Math.Abs(G(row[1])-G(row[0]))>23)) return false;
+            }
+
+            // Normalized correlation discounts a shift in water brightness
+            // and contrast. No background pixel is part of the reference.
+            double a=0,b=0,aa=0,bb=0,ab=0;
+            int n=mutedProfile.Length;
+            for (int i=0;i<n;++i)
+            {
+                // Stay inside the checked rows for subpixel samples at either edge.
+                double y=Math.Max(-edge,Math.Min(d+edge,(i-3)*d/26.0));
+                int j=(int)Math.Floor(y);
+                double v=G(p[j*stride]);
+                if (y>j) v+=(G(p[(j+1)*stride])-v)*(y-j);
+                int t=mutedProfile[i];
+                a+=v; b+=t; aa+=v*v; bb+=t*t; ab+=v*t;
+            }
+            double minimum=.86+(threshold-95)*.006;
+            return n*ab-a*b>=minimum*Math.Sqrt((n*aa-a*a)*(n*bb-b*b));
+        }
+
+        private static unsafe bool TryMuted(int* origin,int stride,int w,int h,int minHeight,
+                                            int threshold,out Rectangle hit)
+        {
+            hit=Rectangle.Empty;
+            int minGap=(minHeight*26+16)/34;
+            for (int y=2; y<h-minGap-2; ++y)
+            {
+                int* row=origin+(long)y*stride;
+                for (int x=2;x<w-2;++x)
+                {
+                    int* p=row+x;
+                    if (G(*p)+17>G(p[9*stride]) || G(*p)>=G(p[-2*stride]) ||
+                        !Recess(p,stride,true) || !Warm(p[9*stride])) continue;
+                    // Most warm water has no pair of brighter flanks.
+                    // Test all possible shoulder widths before scanning down.
+                    if (!Shoulders(p,2) && (x<3 || x+3>=w || !Shoulders(p,3)) &&
+                        (x<4 || x+4>=w || !Shoulders(p,4))) continue;
+                    for (int d=minGap;d<=50 && y+d+2<h;++d)
+                    {
+                        if (!Recess(p+d*stride,stride,false)) continue;
+                        int height=(34*d+13)/26, width=(10*height+22)/44;
+                        int top=y-(3*d+13)/26, left=x-width/2;
+                        if (height<minHeight || top<0 || left<0 || left+width>w || top+height>h ||
+                            y+d+(3*d+13)/26>=h) continue;
+                        if (!MutedShape(p,stride,d,width,threshold)) continue;
+                        hit=new Rectangle(left,top,width,height);
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
 
         // Map a pixel center from the original mark to the nearest sample.
@@ -318,7 +444,16 @@ namespace PointKey
                 }
                 if (error > 660 * limit) return int.MaxValue;
             }
-            return error <= count * 3 * limit ? error : int.MaxValue;
+            if (error>count*3*limit) return int.MaxValue;
+            // On muted, two-color imitations both recesses have identical
+            // ink and the two central columns are a perfectly uniform fill.
+            if (stemG<210 && inset==dot && line[At(4,h)*stride-1]==line[At(38,h)*stride-1])
+            {
+                for (int i=At(11,h);i<=At(24,h);++i)
+                    if (line[i*stride]!=stem || line[i*stride-1]!=stem) return error;
+                return int.MaxValue;
+            }
+            return error;
         }
     }
 }
